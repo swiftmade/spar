@@ -1,0 +1,66 @@
+id: leak.private-key
+category: Exposure
+default_severity: critical
+states:
+  bad:
+    title: "PEM private key in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}} — there is essentially no legitimate reason for a private key to be in a browser bundle."
+    why: |
+      PEM-encoded private key header in:
+
+          {{.BundleURL}}
+
+      Private keys (RSA, EC, OpenSSH, PGP, PKCS#8) are the secret half
+      of an asymmetric pair. They sign things, decrypt things,
+      authenticate as someone. In a browser bundle, an attacker can
+      sign tokens / API requests as your service, decrypt payloads
+      encrypted with the matching public key, or authenticate as you
+      to anything that trusts the public half (SSH, mTLS, JWT
+      signing, code signing).
+
+      Matched value (redacted): `{{.Redacted}}`
+      Context: `{{.Context}}`
+    fix: |
+      Treat as fully compromised regardless of how it got there.
+
+      1. Identify what trusts the matching public key (SSH
+         `authorized_keys`, JWT verifier services, mTLS peers, code
+         signing infra, package registries).
+      2. Generate a new keypair. Deploy the new public key to every
+         trusting system *before* using the new private key. Then
+         remove the old public key.
+      3. For PGP / OpenSSH / cert-signing keys with a CA / keyserver,
+         publish a revocation.
+      4. Move all cryptographic operations (signing, decrypting,
+         authenticating) to backend code, reading the new private key
+         from a server-side secret store (env, KMS, secret manager).
+    ai_prompt: |
+      Goal: remove every PEM private key from the client bundle and
+      move the cryptographic operation it was used for to a backend
+      route that reads the rotated key from server-only secrets.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Rotated the keypair at the issuer/trust system and stored the
+        new private key in server-side secrets. Don't generate,
+        invent, or place a key in code.
+
+      Verify the finding first:
+        Grep the client bundle for `-----BEGIN`. Trace each match to
+        its source file. Check `VITE_*` / `NEXT_PUBLIC_*` / `PUBLIC_*` /
+        `REACT_APP_*` env vars and any "bundle this file as a string"
+        loader configs. If you can't find the source, stop and report.
+
+      Fix:
+        Remove every `-----BEGIN` match from client-bundled files —
+        not "obfuscate", just remove. Move whatever the key was used
+        for (signing, decrypting, authenticating) to a backend route
+        reading the new key from server-side secrets. Replace the
+        client-side call with a fetch to that route.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E '-----BEGIN'
+        Should return nothing.

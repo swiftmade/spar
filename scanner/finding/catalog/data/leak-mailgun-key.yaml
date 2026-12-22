@@ -1,0 +1,51 @@
+id: leak.mailgun-key
+category: Exposure
+default_severity: critical
+states:
+  bad:
+    title: "Mailgun API key in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}} — anyone can send mail through your Mailgun account."
+    why: |
+      Mailgun API key in:
+
+          {{.BundleURL}}
+
+      Authenticates the Mailgun sending and account APIs. An attacker
+      can send mail from any verified domain on the account, read
+      account info (including domain DKIM private keys — another
+      spoofing vector), and tank sender reputation in an afternoon.
+
+      Matched value (redacted): `{{.Redacted}}`
+      Context: `{{.Context}}`
+    fix: |
+      1. Revoke in Mailgun → API Security before this change ships.
+      2. Check Mailgun Logs for the last 14 days.
+      3. Generate a replacement; store in server-side secrets.
+      4. Move mail sending to a backend route.
+    ai_prompt: |
+      Goal: remove the leaked Mailgun key from the client bundle and
+      proxy mail sending through a backend route.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Revoked the key at Mailgun and stored a replacement in
+        server-side secrets. Don't generate, invent, or place a key
+        in code.
+
+      Verify the finding first:
+        Grep for `key-` followed by hex chars and for the first chars
+        of {{.Redacted}}. Check client-exposed env vars. If you can't
+        find the source, stop and report.
+
+      Fix:
+        Remove the key from client-bundle files. Add a backend route
+        that calls `api.mailgun.net/v3/...` with the new key from
+        server-only env. Replace client `mailgun.js` calls with
+        fetches to the new route.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E 'key-[a-f0-9]{32}'
+        Should return nothing.

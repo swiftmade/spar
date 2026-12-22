@@ -1,0 +1,55 @@
+id: headers.coop
+category: Security headers
+default_severity: low
+tags: [extra-hardening]
+states:
+  good:
+    severity: info
+    title: "Cross-Origin-Opener-Policy is set on {{.Host}}"
+    subtitle: "Cross-origin window references are isolated."
+    why: |
+      `Cross-Origin-Opener-Policy: {{.HeaderValue}}` is set. Severs
+      `window.opener` between this page and any cross-origin window,
+      mitigating Spectre-class attacks and tabnabbing.
+  info:
+    severity: info
+    title: "No `Cross-Origin-Opener-Policy` header on {{.Host}}"
+    subtitle: "Optional but recommended — defends against cross-origin scripting via `window.opener`."
+    why: |
+      COOP isn't required for a working site but is good hygiene.
+      Recommended:
+
+          Cross-Origin-Opener-Policy: same-origin
+
+      Severs `window.opener` cross-origin. Mitigates Spectre-class
+      side-channel attacks and `window.opener.location = "evil.com"`
+      tabnabbing. Pair with COEP for cross-origin isolation (needed
+      for `SharedArrayBuffer`, high-res timers).
+    fix: |
+      `{{.Host}}` is missing Cross-Origin-Opener-Policy. Copy the agent
+      prompt below into Cursor or Claude Code.
+    ai_prompt: |
+      ## Observed stack
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}Find where this project sets response headers{{end}}
+
+      ## Goal
+      Add `Cross-Origin-Opener-Policy: same-origin` (or `same-origin-allow-popups`
+      if OAuth/popup flows need `window.opener`).
+
+      ## Evidence
+      URL: {{.URL}}
+
+      ## 1. Autonomous (do first)
+      - Search codebase for `window.open`, OAuth popups, payment redirects.
+      - Add COOP in the project's header layer:
+      {{if .HasVercel}}  - `vercel.json` / Next `headers()`{{end}}
+      {{if .HasNetlify}}  - `_headers`{{end}}
+      {{if .HasCloudflare}}  - Worker / Transform Rule{{end}}
+      Use MCP/terminal.
+
+      ## 2. Manual (human only)
+      {{if .HasCloudflare}}https://dash.cloudflare.com/ → **Rules** → **Transform Rules**
+      {{end}}
+
+      ## 3. Verify
+        curl -sI https://{{.Host}}/ | grep -i cross-origin-opener

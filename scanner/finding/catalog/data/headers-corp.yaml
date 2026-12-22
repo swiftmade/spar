@@ -1,0 +1,39 @@
+id: headers.corp
+category: Security headers
+default_severity: low
+tags: [extra-hardening]
+states:
+  good:
+    severity: info
+    title: "Cross-Origin-Resource-Policy is set on {{.Host}}"
+    subtitle: "Cross-origin embedding of this resource is constrained."
+    why: |
+      `Cross-Origin-Resource-Policy: {{.HeaderValue}}` is set on `{{.URL}}`.
+      The header tells browsers whether this resource can be embedded by
+      pages from other origins — and refusing prevents some Spectre/timing
+      side-channel attacks across origin boundaries.
+  info:
+    severity: info
+    title: "No `Cross-Origin-Resource-Policy` header on {{.Host}}"
+    subtitle: "Optional. Lets you say 'no cross-origin page may load this resource' for defense in depth."
+    why: |
+      Without CORP, any page on the internet can embed this resource
+      (image, script, stylesheet, etc.) — there's no opt-out. That's
+      mostly fine for public sites; matters when a page has data only its
+      own origin should see.
+
+      Recommended values:
+      - `same-origin` — only your origin can embed; tightest.
+      - `same-site` — only your registrable domain can embed.
+      - `cross-origin` — anyone can; explicit version of the default.
+
+      Most sites don't need to set this. We surface as info only.
+    fix: |
+      Optional. If you want to:
+
+      ```
+      Cross-Origin-Resource-Policy: same-origin
+      ```
+
+      Set it via web server / middleware / CDN like any other header.
+      Pair with COOP + COEP for full cross-origin isolation.

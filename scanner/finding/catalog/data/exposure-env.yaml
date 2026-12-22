@@ -1,0 +1,71 @@
+id: exposure.env
+category: Exposure
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "No public /.env file on your site"
+    subtitle: "Probed {{.URL}}; didn't get an env-style file back."
+    why: |
+      `.env` files hold the most sensitive config in a typical app —
+      DB passwords, API keys, signing secrets. Yours isn't reachable.
+  bad:
+    title: "Your /.env file is downloadable from the public internet"
+    subtitle: "{{.URL}} returns the contents of a real .env file."
+    why: |
+      `{{.URL}}` returned what looks like a `.env`:
+
+          {{.BodyPreview}}
+
+      Every value in `.env` is a credential: DB passwords, API keys,
+      OAuth client secrets, session signing keys. Treat every entry
+      as already exfiltrated. Usually a deploy misconfiguration —
+      `.env` ended up in the web root and the web server has no rule
+      blocking dotfiles.
+    fix: |
+      Your `/.env` file is publicly downloadable — treat every secret in it
+      as compromised. **Rotate all secrets first** (DB, API keys, signing keys),
+      then copy the agent prompt below into Cursor or Claude Code to fix the
+      deploy pipeline and block dotfiles for
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}your stack{{end}}.
+    ai_prompt: |
+      ## Observed stack
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}Limited external signals — inspect the repo for deploy/hosting config{{end}}
+
+      ## Goal
+      `/.env` must not be in the published artifact and must return 404/403
+      on the live site.
+
+      ## Evidence
+      - URL: {{.URL}}
+      - Body preview (treat as compromised): {{.BodyPreview}}
+
+      ## 1. Autonomous (do first)
+      - Find why `.env` reached production: Dockerfile, `.dockerignore`, CI
+        upload steps, static host configs. Fix the pipeline so only build
+        output is published — never the repo root.
+      - Add `.env*` to `.dockerignore` and `.gitignore`; run
+        `git rm --cached .env` if tracked.
+      - Move secrets to the platform env store (Vercel/Netlify/Render/Railway
+        env vars, K8s Secrets, etc.) — not files in the web root.
+      - Add dotfile blocking in the stack-appropriate layer:
+      {{if .HasVercel}}  - `vercel.json` rewrites/headers or Next `headers()`{{end}}
+      {{if .HasNetlify}}  - `netlify.toml` or `_redirects`{{end}}
+      {{if .HasRender}}  - fix publish directory; redeploy (rewrites won't remove an already-uploaded file){{end}}
+      {{if .HasCloudflare}}  - Worker/WAF rule in `wrangler.toml` if in repo{{end}}
+      - Use MCP/terminal; implement changes yourself.
+
+      ## 2. Manual (human only — irreversible / console-only)
+      **Rotate every secret** that appeared in the exposed file before deploy:
+      - Database passwords → provider console
+      - API/OAuth keys → each vendor's key management (Stripe, OpenAI, etc.)
+      - Session/JWT signing keys → rotate (sessions will invalidate)
+      Audit whether `GET /.env` returned 200 in access logs in the last 30 days.
+      {{if .HasCloudflare}}If no edge config exists in the repo:
+      1. Open https://dash.cloudflare.com/ → zone for `{{.Host}}`
+      2. **Security** → **WAF** → **Custom rules** → block `/.env` and `/.env.*`
+      {{end}}
+
+      ## 3. Verify
+        curl -sI {{.URL}}
+      Expect 404 or 403. Confirm a fresh build artifact contains no `.env` file.

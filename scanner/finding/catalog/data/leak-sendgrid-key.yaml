@@ -1,0 +1,54 @@
+id: leak.sendgrid-key
+category: Exposure
+default_severity: critical
+states:
+  bad:
+    title: "SendGrid API key in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}} — anyone can send mail as your domain through your SendGrid account."
+    why: |
+      SendGrid API key in:
+
+          {{.BundleURL}}
+
+      `SG.<22>.<43>` keys authenticate the Mail Send API and, scoped
+      accordingly, contacts/templates/suppressions APIs. An attacker
+      can send mail from any verified sender, read/delete contact
+      lists, and tank sender reputation in an afternoon.
+
+      Matched value (redacted): `{{.Redacted}}`
+      Context: `{{.Context}}`
+    fix: |
+      1. Delete at https://app.sendgrid.com/settings/api_keys before
+         this change ships.
+      2. Generate a replacement with **minimum** scope (usually just
+         Mail Send). Store in server-side secrets only.
+      3. Check SendGrid → Activity for the last 14 days.
+      4. Move all SendGrid calls to a backend route.
+    ai_prompt: |
+      Goal: remove the leaked SendGrid key from the client bundle and
+      proxy mail sending through a backend route.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Deleted the key at app.sendgrid.com and stored a Mail-Send-
+        only replacement in server-side secrets. Don't generate,
+        invent, or place a key in code.
+
+      Verify the finding first:
+        Grep for `SG.` and the first chars of {{.Redacted}}. Check
+        client-exposed env vars. If you can't find the source, stop
+        and report.
+
+      Fix:
+        Remove the key from client-bundle files. Add a backend route
+        reading `SENDGRID_API_KEY` from server-only env. Replace
+        client-side `@sendgrid/mail` calls (or direct
+        `api.sendgrid.com` fetches) with fetches to that route.
+        Remove `@sendgrid/*` from client-only files.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E 'SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}'
+        Should return nothing.

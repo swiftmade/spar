@@ -1,0 +1,81 @@
+id: exposure.laravel-debug
+category: Exposure
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "Laravel is not running with APP_DEBUG=true in production"
+    subtitle: "Probing a bogus route didn't return a Whoops / Ignition stack page."
+    why: |
+      `APP_DEBUG=true` in production renders Ignition's stack page on
+      every uncaught exception — dumps all env vars, file paths, and
+      the failing SQL with bound parameter values. Yours isn't doing
+      that.
+  bad:
+    title: "Laravel is running with APP_DEBUG=true in production"
+    subtitle: "A bogus route returned a {{.Framework}} stack page — env-var dump on every uncaught exception."
+    why: |
+      Fetching a non-existent route returned Laravel's debug error
+      page. `APP_DEBUG=true` is set on production.
+
+      BodyPreview: `{{.BodyPreview}}`
+
+      Leaks on every uncaught exception: the complete `$_ENV` (your
+      whole `.env` rendered to HTML — `DB_PASSWORD`, `APP_KEY`, OAuth
+      secrets, S3 keys, every third-party token); stack traces with
+      absolute file paths; the failing SQL with bound parameter
+      values (so plaintext user input from the offending request).
+
+      Browsing to any random URL exposes everything.
+    fix: |
+      1. **Treat every `.env` secret as compromised.** Rotate before
+         the fix ships: `APP_KEY` (and re-encrypt anything Laravel
+         encrypted with the old key — sessions, cookies, Crypt
+         columns — this invalidates existing sessions, that's
+         correct); `DB_PASSWORD`; every `*_SECRET`/`*_TOKEN`/`*_KEY`;
+         S3/cloud credentials (audit cloud activity for the last 14
+         days).
+      2. Set `APP_DEBUG=false` in production `.env`. Restart PHP-FPM.
+      3. Belt-and-suspenders in `bootstrap/app.php` / a service
+         provider:
+         ```
+         if (app()->environment('production')) {
+             config(['app.debug' => false]);
+         }
+         ```
+      4. Add custom `404.blade.php` / `500.blade.php` in
+         `resources/views/errors/` and confirm `LOG_CHANNEL` points
+         to a real log target.
+    ai_prompt: |
+      Goal: force `APP_DEBUG=false` in production and add error views
+      so the project has a sane response on uncaught exceptions.
+
+      Evidence:
+        URL: {{.URL}}
+        Framework: {{.Framework}}
+
+      Required (operator already did):
+        Set `APP_DEBUG=false` in production `.env`, restarted PHP-FPM,
+        and rotated every credential in `.env`. Don't generate or
+        invent credentials in code.
+
+      Verify the finding first:
+        Find `bootstrap/app.php` and `config/app.php`. Confirm the
+        project doesn't hardcode `'debug' => true`. Check
+        `resources/views/errors/` for existing 404/500 templates.
+        Check `config/logging.php` for the active log channel. If
+        you can't locate the Laravel app skeleton, stop and report.
+
+      Fix:
+        In `bootstrap/app.php` (or a `ServiceProvider::boot()`), add
+        a guard that forces `config(['app.debug' => false])` when
+        `app()->environment('production')`. Create
+        `resources/views/errors/404.blade.php` and
+        `resources/views/errors/500.blade.php` matching the project's
+        layout. Confirm `LOG_CHANNEL` is set in `.env.example` for
+        future deployers.
+
+      Verify the fix:
+        $ curl -s https://{{.Host}}/nonexistent-route | grep -E 'Ignition|Whoops|APP_DEBUG'
+        Should return nothing. On the server,
+        `php artisan about | grep -i debug` shows `Debug Mode: OFF`.

@@ -1,0 +1,71 @@
+import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, type FindingStatus, type ProjectRef } from './api';
+
+/**
+ * Server state lives in TanStack Query: one cache, one set of keys. Reads are `useQuery`; writes are
+ * `useMutation` and invalidate what they change. Focus and reconnect refetching keeps pages current.
+ */
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 5_000,
+      // A 4xx will not get better by asking again; a dropped connection might.
+      retry: (count, error) => count < 2 && !/^(4\d\d|Unauthorized|Not Found)/.test((error as Error).message),
+    },
+  },
+});
+
+export const keys = {
+  session: ['session'] as const,
+  projects: ['projects'] as const,
+  projectIssues: (project: ProjectRef, status: FindingStatus) => ['projects', project, 'issues', status] as const,
+  asset: (id: number, status: FindingStatus) => ['assets', id, status] as const,
+  github: ['github'] as const,
+  claudeKey: ['settings', 'claude-key'] as const,
+};
+
+export const useSession = () => useQuery({ queryKey: keys.session, queryFn: api.session, staleTime: Infinity });
+
+type Interval<T> = number | false | ((query: { state: { data: T | undefined } }) => number | false);
+
+export const useProjects = (refetchInterval?: Interval<Awaited<ReturnType<typeof api.projects>>>) =>
+  useQuery({ queryKey: keys.projects, queryFn: api.projects, refetchInterval });
+
+export const useProjectIssues = (project: ProjectRef, status: FindingStatus) =>
+  useQuery({ queryKey: keys.projectIssues(project, status), queryFn: () => api.projectIssues(project, status) });
+
+export const useAsset = (id: number, status: FindingStatus) =>
+  useQuery({ queryKey: keys.asset(id, status), queryFn: () => api.asset(id, status) });
+
+export const useGitHub = (refetchInterval?: Interval<Awaited<ReturnType<typeof api.github>>>) =>
+  useQuery({ queryKey: keys.github, queryFn: api.github, refetchInterval });
+
+export const useClaudeKey = () => useQuery({ queryKey: keys.claudeKey, queryFn: async () => (await api.settings()).claudeKey });
+
+/**
+ * A mutation that refreshes the data it touches. Assets, projects and issues are intertwined (counts roll
+ * up into projects; membership changes issue lists), so those invalidate together.
+ */
+export function useAction<TArgs = void, TResult = unknown>(
+  fn: (args: TArgs) => Promise<TResult>,
+  invalidate: 'findings' | 'github' | 'settings' | 'session' = 'findings',
+) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: async () => {
+      const groups: Record<typeof invalidate, ReadonlyArray<readonly string[]>> = {
+        findings: [keys.projects, ['assets']],
+        github: [keys.github, keys.projects, ['assets']],
+        settings: [keys.claudeKey],
+        session: [keys.session],
+      };
+      await Promise.all(groups[invalidate].map((queryKey) => client.invalidateQueries({ queryKey })));
+    },
+  });
+}
+
+/** Server-side work (sync, retry, scans) finishes in the background: look again once it has had a moment. */
+export function refreshSoon(client: QueryClient, queryKey: readonly unknown[]) {
+  setTimeout(() => void client.invalidateQueries({ queryKey }), 2_000);
+}

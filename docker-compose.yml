@@ -1,0 +1,20 @@
+# Reference deployment. Put spar behind your TLS-terminating proxy and set SPAR_URL to its public address.
+services:
+  spar:
+    image: spar:latest
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      SPAR_URL: ${SPAR_URL:?Set SPAR_URL to the address people and GitHub use to reach spar}
+      SPAR_SECRET_KEY: ${SPAR_SECRET_KEY:?Set SPAR_SECRET_KEY, e.g. openssl rand -hex 32}
+      # Needed until the admin account exists; can be removed afterwards.
+      SPAR_SETUP_TOKEN: ${SPAR_SETUP_TOKEN:-}
+      # Your team's time zone: weekly scans run overnight there.
+      SPAR_TIMEZONE: ${SPAR_TIMEZONE:-UTC}
+    volumes:
+      - spar-data:/data
+
+volumes:
+  spar-data:

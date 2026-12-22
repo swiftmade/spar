@@ -1,0 +1,12 @@
+/patchable
+report.html
+
+# Renderer (Node + Playwright + Lighthouse). Commit package.json +
+# package-lock.json — they're the build inputs. Skip node_modules and
+# any npm/playwright runtime cruft.
+renderer/node_modules/
+npm-debug.log*
+.npm/
+.DS_Store
+.cursor/mcp.json
+.cursor/rules/linear.mdc

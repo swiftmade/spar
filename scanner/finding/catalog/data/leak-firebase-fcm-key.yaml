@@ -1,0 +1,65 @@
+id: leak.firebase-fcm-key
+category: Exposure
+default_severity: critical
+states:
+  bad:
+    title: "Firebase Cloud Messaging server key in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}} — anyone can push notifications to every device subscribed to your project."
+    why: |
+      FCM server key in:
+
+          {{.BundleURL}}
+
+      Legacy `AAAA…:APA91b…` server keys authorize push to any topic
+      or token in your Firebase project. An attacker can push
+      notifications under your app's name (perfect phishing vector),
+      read delivery stats, and abuse your push channel.
+
+      This is the legacy FCM credential. Google is phasing it out for
+      OAuth2 service accounts; legacy still works on most projects
+      until you migrate.
+
+      Matched value (redacted): `{{.Redacted}}`
+      Context: `{{.Context}}`
+    fix: |
+      1. Firebase Console → Project settings → Cloud Messaging → Cloud
+         Messaging API (Legacy) → **Disable**. The leaked key stops
+         working immediately.
+      2. Migrate push-sending code to the HTTP v1 API
+         (`fcm.googleapis.com/v1/projects/<id>/messages:send`) with an
+         OAuth2 bearer derived from a service-account JSON in your
+         secret store. Server-side only.
+      3. Client-side FCM SDK only needs the Firebase config (public)
+         and the user's registration token — no server key.
+    ai_prompt: |
+      Goal: disable legacy FCM in the codebase, migrate push-sending
+      to HTTP v1 on the backend, and remove the leaked server key
+      from the client bundle.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Disabled the Legacy Cloud Messaging API in Firebase Console
+        and stored a service-account JSON in server-side secrets.
+        Don't generate, invent, or place credentials in code.
+
+      Verify the finding first:
+        Grep the bundle for `AAAA` followed by `:APA91b`. Find the
+        client send path — usually `fcm.googleapis.com/fcm/send` calls
+        with a `key=` header. If you can't find the source, stop and
+        report.
+
+      Fix:
+        Remove the server key from client-bundled files. Move push
+        sending to a backend route that posts to
+        `fcm.googleapis.com/v1/projects/<id>/messages:send` with an
+        OAuth2 bearer token from the service-account JSON. Client-
+        side FCM stays — it only needs the Firebase config and
+        registration token.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E 'AAAA[A-Za-z0-9_-]+:APA91b'
+        Should return nothing. Push notifications still deliver via
+        the HTTP v1 backend path.

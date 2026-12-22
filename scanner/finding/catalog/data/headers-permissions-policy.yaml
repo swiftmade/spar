@@ -1,0 +1,54 @@
+id: headers.permissions-policy
+category: Security headers
+default_severity: low
+states:
+  good:
+    severity: info
+    title: "Permissions-Policy is set on {{.Host}}"
+    subtitle: "Browser feature gates are explicitly configured."
+    why: |
+      `Permissions-Policy: {{.HeaderValue}}` set. Tells browsers
+      which powerful APIs (camera, microphone, geolocation, payment,
+      USB, …) this site and its iframes can use.
+  warn:
+    title: "No `Permissions-Policy` header on {{.Host}}"
+    subtitle: "Without it, every iframe can request powerful APIs (camera, geolocation, payment, …) under your origin."
+    why: |
+      Default with no header: all browser features (camera, mic,
+      geolocation, payment, USB, serial, midi, accelerometer,
+      autoplay, fullscreen, …) are available to the doc and
+      embedded iframes. Lots of capability to leave open by default.
+
+      Setting it = opt-in defense in depth. Explicitly deny what you
+      don't use; iframes can't request them either (relevant for
+      analytics scripts, ad iframes, widgets trying to prompt for
+      camera under your domain).
+    fix: |
+      `{{.Host}}` has no Permissions-Policy header. Copy the agent prompt
+      below into Cursor or Claude Code — it will deny unused browser APIs
+      and allow only features your code actually uses.
+    ai_prompt: |
+      ## Observed stack
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}Find where this project sets response headers{{end}}
+
+      ## Goal
+      Add a `Permissions-Policy` header that denies unused browser features.
+
+      ## Evidence
+      URL: {{.URL}}
+
+      ## 1. Autonomous (do first)
+      - Grep for `navigator.mediaDevices`, `geolocation`, `PaymentRequest`, etc.
+      - Deny features not used; allow `self` only where code references them.
+      - Add header in stack config:
+      {{if .HasVercel}}  - `vercel.json` / Next `headers()`{{end}}
+      {{if .HasNetlify}}  - `_headers`{{end}}
+      {{if .HasCloudflare}}  - Worker / Transform Rule{{end}}
+      Use MCP/terminal.
+
+      ## 2. Manual (human only)
+      {{if .HasCloudflare}}https://dash.cloudflare.com/ → **Rules** → **Transform Rules**
+      {{end}}
+
+      ## 3. Verify
+        curl -sI https://{{.Host}}/ | grep -i permissions-policy

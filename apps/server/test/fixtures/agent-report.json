@@ -1,0 +1,169 @@
+{
+  "schema": 1,
+  "agentVersion": "dev",
+  "collectedAt": "2026-12-22T22:40:24.976039294Z",
+  "host": {
+    "hostname": "web-1",
+    "os": {
+      "id": "ubuntu",
+      "idLike": "debian",
+      "versionId": "20.04",
+      "prettyName": "Ubuntu 20.04.6 LTS"
+    },
+    "arch": "arm64",
+    "kernelRunning": "7.0.12-linuxkit",
+    "uptimeSeconds": 86400,
+    "rebootRequired": true
+  },
+  "listeners": [
+    {
+      "proto": "tcp",
+      "address": "0.0.0.0",
+      "port": 22,
+      "process": "sshd",
+      "pid": 15,
+      "user": "root"
+    },
+    {
+      "proto": "tcp6",
+      "address": "::",
+      "port": 22,
+      "process": "sshd",
+      "pid": 15,
+      "user": "root"
+    },
+    {
+      "proto": "tcp",
+      "address": "0.0.0.0",
+      "port": 80,
+      "process": "nginx",
+      "pid": 29,
+      "user": "root"
+    },
+    {
+      "proto": "tcp6",
+      "address": "::",
+      "port": 80,
+      "process": "nginx",
+      "pid": 29,
+      "user": "root"
+    },
+    {
+      "proto": "tcp6",
+      "address": "::",
+      "port": 3000,
+      "process": "node",
+      "pid": 34,
+      "user": "root"
+    },
+    {
+      "proto": "tcp",
+      "address": "0.0.0.0",
+      "port": 6379,
+      "process": "redis-server",
+      "pid": 33,
+      "user": "root"
+    }
+  ],
+  "runtimes": [
+    {
+      "name": "nginx",
+      "version": "1.18.0",
+      "path": "/usr/sbin/nginx",
+      "users": [
+        "root",
+        "www-data"
+      ],
+      "processes": 3
+    },
+    {
+      "name": "nodejs",
+      "version": "10.19.0",
+      "path": "/usr/bin/node",
+      "users": [
+        "root"
+      ],
+      "processes": 1
+    },
+    {
+      "name": "php",
+      "version": "7.4.3",
+      "path": "/usr/sbin/php-fpm7.4",
+      "users": [
+        "root",
+        "www-data"
+      ],
+      "processes": 3
+    }
+  ],
+  "ssh": {
+    "settings": {
+      "kbdinteractiveauthentication": "no",
+      "passwordauthentication": "yes",
+      "permitemptypasswords": "no",
+      "permitrootlogin": "yes",
+      "port": "22",
+      "pubkeyauthentication": "yes"
+    }
+  },
+  "firewall": {
+    "tool": "none",
+    "active": false,
+    "defaultDeny": null
+  },
+  "docker": null,
+  "updates": null,
+  "packages": {
+    "scanner": "trivy",
+    "version": "0.67.0",
+    "vulns": [
+      {
+        "id": "CVE-2025-4802",
+        "package": "libc-bin",
+        "source": "glibc",
+        "installed": "2.31-0ubuntu9.17",
+        "fixed": "2.31-0ubuntu9.18",
+        "severity": "MEDIUM",
+        "title": "glibc: static setuid binary dlopen may incorrectly search LD_LIBRARY_PATH",
+        "status": "fixed"
+      },
+      {
+        "id": "CVE-2025-4802",
+        "package": "libc6",
+        "source": "glibc",
+        "installed": "2.31-0ubuntu9.17",
+        "fixed": "2.31-0ubuntu9.18",
+        "severity": "MEDIUM",
+        "title": "glibc: static setuid binary dlopen may incorrectly search LD_LIBRARY_PATH",
+        "status": "fixed"
+      }
+    ]
+  },
+  "sites": [
+    {
+      "server": "nginx",
+      "names": [
+        "shop.example.com",
+        "www.shop.example.com"
+      ],
+      "listen": [
+        "80"
+      ],
+      "root": "/var/www/shop",
+      "upstream": "unix:/run/php/php7.4-fpm.sock"
+    },
+    {
+      "server": "nginx",
+      "names": [
+        "api.example.com"
+      ],
+      "listen": [
+        "80"
+      ],
+      "upstream": "http://127.0.0.1:3000"
+    }
+  ],
+  "errors": {
+    "updates": "apt has no package lists, so pending updates are unknown: run apt-get update"
+  }
+}

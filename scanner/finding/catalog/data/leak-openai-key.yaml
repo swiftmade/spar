@@ -1,0 +1,77 @@
+id: leak.openai-key
+category: Exposure
+default_severity: critical
+states:
+  bad:
+    title: "OpenAI API key in JavaScript shipped to visitors"
+    subtitle: "Anyone who opens {{.BundleURL}} can read it and run up charges on your OpenAI account."
+    why: |
+      We found an OpenAI API key in:
+
+          {{.BundleURL}}
+
+      Key class: **{{if .KeyClass}}{{.KeyClass}}{{else}}unknown{{end}}**.
+
+      Anything in your site's JavaScript is visible to anyone who opens
+      DevTools — there is no "hide" for it. An attacker extracts the key,
+      points it at the OpenAI API, and burns through your credits. If
+      it's an `sk-admin-…` key, the blast radius is the whole
+      organization (create keys, change budgets, invite users).
+
+      Matched value (redacted): `{{.Redacted}}`
+      Context: `{{.Context}}`
+    fix: |
+      1. **Revoke the leaked key now** at
+         https://platform.openai.com/api-keys — before any code change.
+         The key is already in your bundle and assume already grabbed.
+      2. **Generate a replacement** in the OpenAI dashboard. Store it in
+         your server-side secret manager / backend `.env`. Never in a
+         `VITE_*`, `NEXT_PUBLIC_*`, `PUBLIC_*`, or `REACT_APP_*` env var
+         (those ship to the browser).
+      3. **Audit OpenAI usage** for the past 14 days. Any spend you
+         didn't expect is the leaked key being used.
+      4. **Move OpenAI calls to a backend route** in your app so the key
+         lives server-side. Code change — see the AI fix prompt below.
+      5. **Treat git history as compromised.** Any commit that ever
+         contained this key keeps it forever; rotation is the only fix.
+    ai_prompt: |
+      Goal: remove the leaked OpenAI key from the client bundle and
+      proxy OpenAI calls through a backend route. The (rotated) key
+      lives server-side.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+        Key class: {{.KeyClass}}
+
+      Required (operator already did):
+        Revoked the old key at platform.openai.com and stored a
+        replacement in server-side secrets. Don't generate, invent, or
+        place a key in code.
+
+      Verify the finding first:
+        Grep the repo for `sk-` and for the first 7 chars of
+        {{.Redacted}}. Find where it's referenced — could be a literal,
+        an env var that ships to the browser (`VITE_*`, `NEXT_PUBLIC_*`,
+        `PUBLIC_*`, `REACT_APP_*`), or imported via the OpenAI SDK in
+        client code. If you can't find the source, stop and report.
+
+      Fix:
+        Remove the key reference from any file that ends up in the
+        client bundle, including offending env-var declarations.
+
+        Add a backend route that proxies OpenAI calls — place it where
+        this project already keeps backend routes. The handler reads
+        `OPENAI_API_KEY` from server-side env and forwards only the
+        user's input (never the key) to the OpenAI API.
+
+        Add auth + rate limiting matching the project's existing
+        pattern. Replace every client-side `import OpenAI from 'openai'`
+        or direct `fetch('https://api.openai.com/...')` with a call to
+        the new backend route. Remove the `openai` SDK from any
+        client-only dependency list.
+
+      Verify the fix:
+        $ curl -s https://{{.Host}}/{{.BundleURL}} | grep -E 'sk-[A-Za-z0-9_-]{20,}'
+        Should return nothing. The client UI should still work
+        end-to-end through the new route.

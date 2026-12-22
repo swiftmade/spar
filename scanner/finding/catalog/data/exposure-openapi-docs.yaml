@@ -1,0 +1,102 @@
+id: exposure.openapi-docs
+category: API surface
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "No API docs (OpenAPI / Swagger / GraphiQL) publicly reachable on {{.Host}}"
+    subtitle: "Probed {{.Candidates}} common doc paths; none reachable."
+  info:
+    severity: info
+    title: "API documentation publicly accessible on {{.Host}}"
+    subtitle: "Found at {{.URL}}. If intentional public docs, dismiss; otherwise gate behind auth."
+    why: |
+      We can't tell from outside whether this is intentional public
+      documentation (Stripe / Twilio / most API vendors publish docs
+      deliberately) or accidental (a Swagger UI a dev dropped in for
+      testing).
+
+      No "internal" / "admin" / "private" / "debug" endpoints in the
+      spec — likely intentional or benign.
+
+      Hits:
+
+      {{range .Hits}}      - `{{.URL}}` ({{.Kind}}{{if .EndpointCount}}, {{.EndpointCount}} endpoints{{end}})
+      {{end}}
+    fix: |
+      Pick:
+
+      - **Public docs intentional**: dismiss. Make sure the docs UI
+        has no "Try it out" buttons that hit the live API with the
+        visitor's credentials (CSRF surface).
+      - **Unintentional**: gate the docs paths. App-layer (preferred)
+        — FastAPI `app = FastAPI(docs_url=None, redoc_url=None)` in
+        prod; NestJS skip `SwaggerModule.setup` in prod; Spring
+        `springdoc.api-docs.enabled=false` in prod profile; DRF
+        omit `schema_view` mounts in prod `urls.py`. Or web-server
+        layer: HTTP Basic on the docs paths.
+  bad:
+    title: "API docs leak internal endpoints on {{.Host}}"
+    subtitle: "OpenAPI spec at {{.URL}} lists {{.InternalCount}} admin/internal/debug path(s) that shouldn't be public."
+    why: |
+      Internal-looking endpoints in the public OpenAPI spec:
+
+      {{range .InternalPaths}}      - `{{.}}`
+      {{end}}
+
+      Public-API vendors don't publish `/admin/users`,
+      `/internal/jobs`, `/debug/cache`. These docs were not meant
+      to be public, and the visitor now has a precise route map.
+
+      Hits:
+
+      {{range .Hits}}      - `{{.URL}}` ({{.Kind}}{{if .EndpointCount}}, {{.EndpointCount}} endpoints{{end}})
+      {{end}}
+    fix: |
+      1. **Treat the internal endpoints as mapped.** Verify each has
+         its own authentication (don't rely on docs being hidden).
+         Review access logs on those paths for unfamiliar traffic in
+         the last 30 days.
+      2. Disable docs in production at the app layer:
+         - FastAPI:
+           `FastAPI(docs_url=None, redoc_url=None, openapi_url=None)`
+           in production.
+         - NestJS: skip `SwaggerModule.setup(...)` in prod env.
+         - Spring: `springdoc.api-docs.enabled=false`,
+           `springdoc.swagger-ui.enabled=false` in prod profile.
+         - DRF: omit `schema_view.with_ui(...)` in prod `urls.py`.
+      3. Web-layer defense in depth:
+         `location ~* ^/(swagger|api-docs|openapi\.json|redoc) { return 404; }`.
+    ai_prompt: |
+      Goal: disable API docs in production at the app layer (preferred)
+      and add a web-layer block for the docs paths.
+
+      Evidence:
+        URL: {{.URL}}
+        Internal endpoints in spec:
+      {{range .InternalPaths}}      - {{.}}
+      {{end}}
+
+      Required (operator already did):
+        Verified each internal endpoint has its own authentication
+        and reviewed access logs.
+
+      Verify the finding first:
+        Identify the framework from the spec format / dependency
+        manifest. Find the docs registration: FastAPI's `FastAPI(...)`
+        constructor, NestJS's `SwaggerModule.setup`, Spring's
+        `springdoc` config, DRF's `urls.py`. Distinguish dev vs prod
+        env detection in the project. If you can't find the
+        framework's docs setup, stop and report.
+
+      Fix:
+        Gate the docs registration on a non-production env check:
+        `if os.getenv("APP_ENV") != "production":` for Python, or the
+        framework's `@ConditionalOnProperty` / env-aware patterns for
+        Spring. For DRF, omit the schema-view mount when not in dev.
+        Add the web-layer `/swagger|api-docs|openapi.json|redoc`
+        deny rule as defense in depth.
+
+      Verify the fix:
+        $ curl -I {{.URL}}
+        Returns 404. The docs UI is not reachable in production.

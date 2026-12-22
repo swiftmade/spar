@@ -1,0 +1,219 @@
+export type SetupStatus = 'pending' | 'pr_open' | 'installed' | 'pr_closed';
+export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
+export type SeverityCounts = Partial<Record<Severity, number>>;
+export type FindingStatus = 'open' | 'fixed' | 'ignored';
+export type AssetType = 'repository' | 'domain' | 'host' | 'image' | 'cloud_account';
+
+export interface Session {
+  setupRequired: boolean;
+  setupTokenConfigured?: boolean;
+  user: { email: string } | null;
+}
+
+/** A repository's setup state, as the GitHub settings show it. */
+export interface Repo {
+  id: number;
+  assetId: number;
+  fullName: string;
+  private: boolean;
+  setupStatus: SetupStatus;
+  /** spar's workflow is on the default branch, so it scans; stays true while an update to it is proposed. */
+  active: boolean;
+  setupPrUrl: string | null;
+  setupError: string | null;
+}
+
+/** An asset as the dashboard lists it. */
+export interface AssetSummary {
+  id: number;
+  type: AssetType;
+  name: string;
+  openIssues: SeverityCounts;
+  lastScanAt: string | null;
+  repository: Pick<Repo, 'setupStatus' | 'setupPrUrl' | 'setupError' | 'active'> | null;
+  domain: { verified: boolean; lastError: string | null } | null;
+  host: { reporting: boolean } | null;
+}
+
+export interface ProjectSummary {
+  id: number;
+  name: string;
+  openIssues: SeverityCounts;
+  assets: AssetSummary[];
+}
+
+export interface ProjectsPage {
+  total: SeverityCounts;
+  projects: ProjectSummary[];
+  unassigned: { openIssues: SeverityCounts; assets: AssetSummary[] };
+}
+
+export interface Finding {
+  id: number;
+  /** dependency, code, secret, iac: from repository scans. web, tls, dns: from checking a domain. */
+  kind: 'dependency' | 'code' | 'secret' | 'iac' | 'web' | 'tls' | 'dns' | 'host';
+  tool: string;
+  ruleId: string;
+  title: string;
+  severity: Severity;
+  file: string | null;
+  line: number | null;
+  details: {
+    message?: string;
+    package?: string;
+    installedVersion?: string | null;
+    fixedVersion?: string | null;
+    url?: string | null;
+    resolution?: string | null;
+    cwe?: string[];
+    snippet?: string;
+    locations?: Array<{ file: string; line: number | null }>;
+    /** Domain checks: why it matters, how to fix it, and a prompt for a coding agent. */
+    why?: string;
+    fix?: string;
+    aiPrompt?: string;
+  };
+  status: FindingStatus;
+  ignoredReason: string | null;
+  firstSeenAt: string;
+  fixedAt: string | null;
+  knownExploited: boolean;
+  epss: number | null;
+}
+
+/** One thing to do: a vulnerable package with all its CVEs, or a single finding, on one asset. */
+export interface Issue {
+  key: string;
+  asset: { id: number; name: string; type: AssetType };
+  kind: Finding['kind'];
+  severity: Severity;
+  title: string;
+  file: string | null;
+  line: number | null;
+  /** Why spar attributes this to a particular app on a shared asset. */
+  attribution: string | null;
+  knownExploited: boolean;
+  epss: number | null;
+  upgradeTo: string | null;
+  findings: Finding[];
+}
+
+export interface AssetPage {
+  asset: { id: number; type: AssetType; name: string; projects: Array<{ id: number; name: string }> };
+  repository: { id: number; fullName: string; defaultBranch: string; setupStatus: SetupStatus; setupPrUrl: string | null; active: boolean } | null;
+  domain: {
+    hostname: string;
+    verified: boolean;
+    /** The TXT record to add; null once verified. */
+    record: { name: string; value: string } | null;
+    lastCheckedAt: string | null;
+    lastError: string | null;
+  } | null;
+  host: { lastReportAt: string | null; agentVersion: string | null; facts: HostFacts | null } | null;
+  lastRun: { id: number; status: string; note: string | null; htmlUrl: string; completedAt: string } | null;
+  pullRequests: Array<{ number: number; url: string; newCount: number; fixedCount: number; updatedAt: string }>;
+  intelError: string | null;
+  issues: Issue[];
+}
+
+/** The latest report from a host's spar-agent (see spar-agent's internal/report). */
+export interface HostFacts {
+  collectedAt: string;
+  host: {
+    hostname: string;
+    os: { id: string; versionId: string; prettyName: string };
+    arch: string;
+    kernelRunning: string;
+    uptimeSeconds: number;
+    rebootRequired: boolean | null;
+  };
+  listeners: Array<{ proto: string; address: string; port: number; process?: string; user?: string; container?: string }>;
+  runtimes: Array<{ name: string; version: string; path: string; users: string[] }>;
+  firewall: { tool: string; active: boolean; defaultDeny: boolean | null } | null;
+  docker: { version: string; containers: Array<{ name: string; image: string }> } | null;
+  updates: { manager: string; pending: number; security: number } | null;
+  packages: { scanner: string; version: string; vulnerable: number } | null;
+  sites: Array<{ server: string; names: string[] }>;
+  errors: Record<string, string>;
+}
+
+export interface GitHubStatus {
+  webhooks: boolean;
+  app: { name: string; htmlUrl: string; installUrl: string; credentialsReadable: boolean } | null;
+  installations: Array<{
+    id: number;
+    account: string;
+    suspended: boolean;
+    settingsUrl: string;
+    repositories: Repo[];
+  }>;
+}
+
+export interface ClaudeKeyStatus {
+  configured: boolean;
+  last4: string | null;
+}
+
+export const SESSION_ENDED = 'spar:session-ended';
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    // Always JSON, even with no body: the server rejects state-changing requests that are not (CSRF guard).
+    headers: method === 'GET' ? {} : { 'content-type': 'application/json' },
+    body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+  });
+  // The session ended (expired, or logged out elsewhere): the app listens for this and shows the login form.
+  if (res.status === 401 && path !== '/api/login') window.dispatchEvent(new Event(SESSION_ENDED));
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { message?: string | string[] };
+    const message = Array.isArray(data.message) ? data.message.join('\n') : (data.message ?? res.statusText);
+    throw new Error(message);
+  }
+  // 202 and 204 replies have no body.
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+export type ProjectRef = number | 'unassigned';
+
+export const api = {
+  session: () => call<Session>('GET', '/api/session'),
+  setup: (body: { token: string; email: string; password: string }) => call('POST', '/api/setup', body),
+  login: (body: { email: string; password: string }) => call('POST', '/api/login', body),
+  logout: () => call('POST', '/api/logout'),
+
+  projects: () => call<ProjectsPage>('GET', '/api/projects'),
+  createProject: (name: string) => call<{ id: number; name: string }>('POST', '/api/projects', { name }),
+  renameProject: (id: number, name: string) => call('PATCH', `/api/projects/${id}`, { name }),
+  deleteProject: (id: number) => call('DELETE', `/api/projects/${id}`),
+  addToProject: (projectId: number, assetId: number) => call('PUT', `/api/projects/${projectId}/assets/${assetId}`),
+  removeFromProject: (projectId: number, assetId: number) => call('DELETE', `/api/projects/${projectId}/assets/${assetId}`),
+  projectIssues: (project: ProjectRef, status: FindingStatus) =>
+    call<{ project: { id: number; name: string } | null; issues: Issue[] }>('GET', `/api/projects/${project}/issues?status=${status}`),
+
+  asset: (id: number, status: FindingStatus) => call<AssetPage>('GET', `/api/assets/${id}?status=${status}`),
+  scanAsset: (id: number) => call('POST', `/api/assets/${id}/scan`),
+  /** Acts on a whole issue: every finding in it (a package's CVEs share one decision). */
+  ignoreIssue: (assetId: number, key: string, reason: string) => call('POST', `/api/assets/${assetId}/issues/ignore`, { key, reason }),
+  reopenIssue: (assetId: number, key: string) => call('POST', `/api/assets/${assetId}/issues/reopen`, { key }),
+
+  addDomain: (hostname: string, projectId?: number) => call<{ id: number }>('POST', '/api/domains', { hostname, projectId }),
+  verifyDomain: (assetId: number) => call<{ verified: boolean; found: string[] }>('POST', `/api/domains/${assetId}/verify`),
+  removeDomain: (assetId: number) => call('DELETE', `/api/domains/${assetId}`),
+
+  addHost: (name: string, projectId?: number) => call<{ id: number; key: string; server: string }>('POST', '/api/hosts', { name, projectId }),
+  rotateHostKey: (assetId: number) => call<{ key: string; server: string }>('POST', `/api/hosts/${assetId}/key`),
+  removeHost: (assetId: number) => call('DELETE', `/api/hosts/${assetId}`),
+
+  github: () => call<GitHubStatus>('GET', '/api/github'),
+  manifest: (org?: string) =>
+    call<{ action: string; manifest: string }>('GET', `/api/github/manifest${org ? `?org=${encodeURIComponent(org)}` : ''}`),
+  sync: () => call('POST', '/api/github/sync'),
+  retrySetup: (repoId: number) => call('POST', `/api/github/repositories/${repoId}/setup`),
+  disconnect: () => call('DELETE', '/api/github/app'),
+
+  settings: () => call<{ claudeKey: ClaudeKeyStatus }>('GET', '/api/settings'),
+  setClaudeKey: (key: string) => call<{ claudeKey: ClaudeKeyStatus }>('PUT', '/api/settings/claude-key', { key }),
+  removeClaudeKey: () => call('DELETE', '/api/settings/claude-key'),
+};

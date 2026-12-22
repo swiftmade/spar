@@ -1,0 +1,66 @@
+id: exposure.git-config
+category: Exposure
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "No public /.git/ directory on your site"
+    subtitle: "Probed {{.URL}}; didn't get a real git config back."
+    why: |
+      A public `/.git/` directory lets anyone reconstruct your repo
+      with git-dumper or similar tools — every file, every commit,
+      every secret ever committed. Yours isn't reachable.
+  bad:
+    title: "Your /.git/ directory is public — entire codebase is downloadable"
+    subtitle: "{{.URL}} returns a real git config file."
+    why: |
+      `{{.URL}}` returned a real git config:
+
+          {{.BodyPreview}}
+
+      With `/.git/` exposed, tools like git-dumper walk the object
+      store and reconstruct: every file, every commit message, every
+      secret ever committed (deleted-in-later-commits secrets are
+      still in history), internal docs, branch names. Usually a
+      deploy that `cp -r`'s the working tree to the web root.
+    fix: |
+      Your `/.git/` directory is public — assume the full repo history was
+      downloaded. Copy the agent prompt below into Cursor or Claude Code to
+      stop publishing `.git/` and add blocks for
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}your stack{{end}}.
+      Rotate any secrets found in git history first.
+    ai_prompt: |
+      ## Observed stack
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}Limited external signals — inspect the repo for deploy/hosting config{{end}}
+
+      ## Goal
+      `/.git/` must not be published; live requests must return 404/403.
+
+      ## Evidence
+      - URL: {{.URL}}
+      - Config preview: {{.BodyPreview}}
+
+      ## 1. Autonomous (do first)
+      - Audit git history for committed secrets and list findings for the
+        operator (do not invent credentials):
+        `git log -p | grep -E '(sk_|AKIA|AIza|ghp_|xox[abprs]-|password|secret)'`
+      - Find why `.git/` was deployed: CI upload of repo root vs build output.
+        Static generators (Hugo/Jekyll/Astro): deploy only `public/`/`dist/`.
+      - Add `.git` to `.dockerignore`; restrict CI to build-output directory only.
+      - Block `/.git/` in the stack-appropriate config:
+      {{if .HasVercel}}  - `vercel.json` rewrite blocking `/.git`{{end}}
+      {{if .HasNetlify}}  - `netlify.toml` redirect for `/.git/*`{{end}}
+      {{if .HasRender}}  - fix publish root; redeploy{{end}}
+      {{if .HasCloudflare}}  - Worker/WAF rule in repo if present{{end}}
+      - Implement and commit fixes yourself via MCP/terminal.
+
+      ## 2. Manual (human only)
+      Rotate every credential found in the history audit (each vendor console).
+      {{if .HasCloudflare}}If no edge rule exists in the repo:
+      1. Open https://dash.cloudflare.com/ → zone for `{{.Host}}`
+      2. **Security** → **WAF** → **Custom rules** → block URI path `/.git`
+      {{end}}
+
+      ## 3. Verify
+        curl -sI {{.URL}}
+      Expect 404/403. Fresh build artifact must not contain a `.git` directory.

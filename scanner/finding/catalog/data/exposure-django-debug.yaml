@@ -1,0 +1,74 @@
+id: exposure.django-debug
+category: Exposure
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "Django is not running with DEBUG=True in production"
+    subtitle: "A bogus route didn't return Django's yellow debug page."
+    why: |
+      Django's `DEBUG=True` renders detailed error pages on every
+      unhandled exception (full request, URLconf, SQL log, source).
+      Catastrophic in production. Yours doesn't do that.
+  bad:
+    title: "Django is running with DEBUG=True in production"
+    subtitle: "A bogus route returned Django's debug page — full request + URLconf + settings exposure."
+    why: |
+      Bogus route returned Django's yellow DEBUG=True error page (or
+      the URLconf-listing 404). `DEBUG=True` is set on the running
+      app.
+
+      BodyPreview: `{{.BodyPreview}}`
+
+      Leaks on every unhandled exception / 404 in DEBUG mode: the
+      full URLconf (every URL pattern including admin/internal); the
+      full request (headers, body, cookies — including session
+      cookies); stack traces with HTML-rendered source for every
+      frame; the SQL query log with bound parameter values. Also
+      bypasses `ALLOWED_HOSTS` on some response paths (host-header
+      injection).
+    fix: |
+      1. **Rotate any secret visible in env or settings.** DB
+         password, every `*_KEY`/`*_SECRET`/`*_TOKEN` env var the app
+         reads. Audit each for unauthorized use in the last 14 days.
+      2. In production settings: `DEBUG = False` and
+         `ALLOWED_HOSTS = ["{{.Host}}", "www.{{.Host}}"]`. Confirm
+         `DJANGO_SETTINGS_MODULE` points to the production module.
+      3. Add `handler404` / `handler500` views + templates in the
+         root `urls.py` so users get friendly errors.
+      4. Confirm `django-debug-toolbar` is not in production
+         `INSTALLED_APPS` (gate under `if DEBUG:`).
+      5. Configure `LOGGING` so errors reach a log target.
+    ai_prompt: |
+      Goal: force `DEBUG=False` in production, set `ALLOWED_HOSTS`,
+      and wire up handler404/500 views.
+
+      Evidence:
+        URL: {{.URL}}
+        Host: {{.Host}}
+
+      Required (operator already did):
+        Rotated secrets visible in env/settings. Don't generate or
+        invent credentials in code.
+
+      Verify the finding first:
+        Find `settings.py` (or the split-settings module used in
+        production — look at `DJANGO_SETTINGS_MODULE` in the deploy
+        config). Check current `DEBUG`, `ALLOWED_HOSTS`,
+        `INSTALLED_APPS` (for `debug_toolbar`), and the root
+        `urls.py` for existing `handler404`/`handler500`. If you
+        can't find the settings module, stop and report.
+
+      Fix:
+        In production settings: `DEBUG = False`,
+        `ALLOWED_HOSTS = ["{{.Host}}", "www.{{.Host}}"]`. Move any
+        `debug_toolbar` references under `if DEBUG:` blocks. In the
+        root `urls.py`, set `handler404` / `handler500` to view
+        functions and add the matching templates under
+        `templates/404.html` / `500.html`. Add a `LOGGING` dict that
+        routes errors to a StreamHandler.
+
+      Verify the fix:
+        $ curl -s {{.URL}} | grep -E 'You.re seeing this error|DEBUG = True'
+        Should return nothing. App logs show requests with no
+        Django-debug HTML rendered.

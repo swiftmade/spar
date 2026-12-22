@@ -1,0 +1,55 @@
+id: wordpress.readme-html
+category: Stack hardening
+default_severity: low
+states:
+  good:
+    severity: info
+    title: "WordPress readme.html is not exposed"
+    subtitle: "{{.URL}} doesn't return the default WP readme file."
+  warn:
+    title: "WordPress readme.html is publicly accessible"
+    subtitle: "{{.URL}} is reachable{{if .Version}} and reveals WordPress {{.Version}}{{end}}."
+    why: |
+      Default WordPress `readme.html` reachable.
+
+      Leaks the exact WP version{{if .Version}} (`{{.Version}}`){{end}}.
+      With CVE database lookup, attackers get a list of known
+      vulnerabilities for this install. Low severity — doesn't
+      enable an attack directly, just makes targeting cheaper.
+    fix: |
+      Either delete the file or block the path:
+
+      - Cleanest: `rm /path/to/wp-root/readme.html`. Add a post-
+        deploy step to re-delete after WP core updates (which
+        restore it).
+      - Web-layer:
+        `location = /readme.html { return 404; }`
+        and the same for `/license.txt` and `/wp-admin/install.php`.
+      - Hide other version exposure via an mu-plugin:
+        `remove_action('wp_head', 'wp_generator')` +
+        `add_filter('the_generator', '__return_empty_string')`.
+    ai_prompt: |
+      Goal: delete or block `readme.html`, `license.txt`,
+      `/wp-admin/install.php` and reduce broader WP version exposure.
+
+      Evidence:
+        URL: {{.URL}}
+        Version: {{.Version}}
+
+      Verify the finding first:
+        Find the deploy pipeline (look for `wp-cli` calls, post-
+        deploy scripts, Dockerfile). Find the web-server config
+        and `wp-content/mu-plugins/` directory.
+
+      Fix:
+        Add `rm -f $WP_ROOT/readme.html $WP_ROOT/license.txt` to
+        the post-deploy step. Add `location = /readme.html { return
+        404; }`, `/license.txt`, and `/wp-admin/install.php` deny
+        rules to the web-server config. Create
+        `wp-content/mu-plugins/hide-version.php` removing
+        `wp_generator` and filtering `the_generator` empty.
+
+      Verify the fix:
+        $ curl -sI {{.URL}} | head -1
+        Returns 404. `curl -s https://{{.Host}}/ | grep generator`
+        shows no version meta tag.

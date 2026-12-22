@@ -1,0 +1,57 @@
+id: exposure.rails-info
+category: Exposure
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "Rails info routes are not publicly reachable"
+    subtitle: "{{.URL}} didn't return the Rails properties page."
+    why: |
+      `/rails/info/properties` and `/rails/info/routes` are dev
+      helpers — not mounted in production by default. Yours aren't
+      reachable.
+  bad:
+    title: "Rails info routes are publicly reachable"
+    subtitle: "{{.URL}} returns the Rails properties page — Ruby + Rails version, environment, database adapter."
+    why: |
+      `{{.URL}}` returned the Rails info page.
+
+      Discloses: Ruby + Rails versions (combine with CVEs); database
+      adapter; environment (if it says `development` you have a much
+      bigger problem — web-console exposure, verbose errors); loaded
+      middleware via `/rails/info/routes`.
+
+      BodyPreview: `{{.BodyPreview}}`
+    fix: |
+      1. Confirm `RAILS_ENV=production` in the running environment —
+         in production mode these routes aren't mounted. If they're
+         reachable, the env is wrong. Fix the deploy / Procfile /
+         systemd unit.
+      2. Web-layer defense in depth:
+         `location ^~ /rails/info/ { deny all; return 404; }`.
+      3. If you can't fix the env, explicitly avoid mounting
+         `Rails::InfoController` in `config/routes.rb`.
+    ai_prompt: |
+      Goal: confirm Rails runs in production mode and add a web-layer
+      block on `/rails/info/`.
+
+      Evidence:
+        URL: {{.URL}}
+
+      Verify the finding first:
+        Find the deploy config — Procfile / systemd unit / Dockerfile
+        / `kamal-deploy.yml` / Heroku config. Check what `RAILS_ENV`
+        is set to. If `RAILS_ENV=production` is set and the route
+        still reachable, look at `config/routes.rb` for an explicit
+        `Rails::InfoController` mount. If you can't find the deploy
+        config, stop and report.
+
+      Fix:
+        Ensure `RAILS_ENV=production` is set in the runtime
+        environment. Add the `/rails/info/` deny rule to the
+        web-server config. Remove any explicit Rails::InfoController
+        mount in `config/routes.rb`.
+
+      Verify the fix:
+        $ curl -I {{.URL}}
+        Should return 404. App logs confirm `Rails.env == "production"`.

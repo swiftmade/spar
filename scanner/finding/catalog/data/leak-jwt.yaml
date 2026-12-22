@@ -1,0 +1,136 @@
+id: leak.jwt
+category: Exposure
+default_severity: high
+states:
+  bad:
+    severity: critical
+    title: "Privileged JWT in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}}. Decoded claims look elevated, not a public client key."
+    why: |
+      JSON Web Token in:
+
+          {{.BundleURL}}
+
+      Decoded claims:
+
+      - **Provider:** `{{if .Provider}}{{.Provider}}{{else}}unknown{{end}}`
+      - **Issuer (`iss`):** `{{.Issuer}}`
+      - **Subject (`sub`):** `{{.Subject}}`
+      - **Role:** `{{.Role}}`
+      - **Scope:** `{{.Scope}}`
+      - **Expires (`exp`):** `{{.Expiry}}`
+
+      One or more claims look elevated — `service_role`,
+      `service_account`, `admin`, or a scope mentioning
+      `admin`/`write`/`delete`. Tokens like that should never be in a
+      browser bundle: an attacker with one has the same API
+      permissions as your backend.
+
+      Matched value (redacted): `{{.Redacted}}`
+    fix: |
+      1. Rotate at the issuer (`{{.Issuer}}`). Supabase →
+         Project settings → API → rotate the `service_role` key.
+         Firebase → regenerate the service-account key.
+         Auth0/Clerk/WorkOS/custom → invalidate the signing key or
+         revoke this specific token.
+      2. Audit the issuer's activity log for the last 14 days.
+      3. Move whatever the client was doing with the token to a
+         backend route, reading the new token from server-only env.
+      4. If the project also uses a public client key from the same
+         issuer (Supabase anon, Firebase config), that stays in the
+         client — only the privileged token is the issue.
+    ai_prompt: |
+      Goal: remove the privileged JWT from the client bundle. Move
+      whatever the client was doing with it to a backend route reading
+      the rotated token from server-only env.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+        Issuer: {{.Issuer}}
+        Role: {{.Role}}
+        Scope: {{.Scope}}
+
+      Required (operator already did):
+        Rotated the token at the issuer and stored the replacement in
+        server-side secrets. Don't generate, invent, or place a token
+        in code.
+
+      Verify the finding first:
+        Grep the repo for the first chars of {{.Redacted}} and for
+        bare `eyJ` strings in client-bundled files. Check client-
+        exposed env vars (`VITE_*`, `NEXT_PUBLIC_*`, `PUBLIC_*`,
+        `REACT_APP_*`). Distinguish from any public client key (anon
+        keys, OAuth client IDs) that's intentional. If you can't find
+        the source, stop and report.
+
+      Fix:
+        Remove the privileged-token reference from client-bundle
+        files. Add a backend route that performs whatever operation
+        the client was doing (e.g. `createClient(url, serviceRoleKey)`
+        becomes a backend handler that reads the service-role key
+        from env). Replace client-side calls with fetches to the new
+        route.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+'
+        Any remaining matches should decode to public-client tokens
+        only (anon roles, no elevated scopes).
+  warn:
+    title: "JWT in your JavaScript — claims are ambiguous, please verify"
+    subtitle: "Found in {{.BundleURL}}. Decoded claims didn't match a known public-client pattern, but aren't clearly elevated either."
+    why: |
+      JWT in:
+
+          {{.BundleURL}}
+
+      Decoded:
+
+      - **Provider:** `{{if .Provider}}{{.Provider}}{{else}}unknown{{end}}`
+      - **Issuer (`iss`):** `{{.Issuer}}`
+      - **Subject (`sub`):** `{{.Subject}}`
+      - **Role:** `{{.Role}}`
+      - **Scope:** `{{.Scope}}`
+      - **Expires (`exp`):** `{{.Expiry}}`
+
+      We didn't see "anon"/"anonymous" (public client key markers) or
+      "service_role"/"admin" / elevated scopes (clear leak). Without
+      one of those signals we can't tell if it's safe.
+
+      Matched value (redacted): `{{.Redacted}}`
+    fix: |
+      Decide which case this is — only the human can:
+
+      - **Public client key** (Supabase anon, Firebase config, OAuth
+        client ID): designed for the browser. The API is protected by
+        other means (RLS, Firestore rules, OAuth scopes). Action: add
+        a comment at the token declaration site explaining what it is
+        and why it's safe to ship.
+      - **Real leak** (user session, SaaS service token, internal
+        signing-key JWT): rotate at the issuer, audit activity log,
+        move to a backend route — same flow as the `bad` state.
+
+      The `role` / `scope` above usually makes the call obvious.
+    ai_prompt: |
+      Goal: triage an ambiguous JWT in the client bundle. Decide
+      whether it's a designed-to-be-public client key or a real leak,
+      then take the matching action.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+        Issuer: {{.Issuer}}
+        Role: {{.Role}}
+        Scope: {{.Scope}}
+
+      Verify the finding first:
+        Find where the token is declared. Look at the issuer and the
+        role/scope. If they match a documented public-client pattern
+        (Supabase anon, Firebase config, OAuth client ID), it's
+        intentional — add a `// PUBLIC: <issuer> <role>. Safe because
+        <protection>` comment at the declaration site and stop.
+        If the role/scope grants more than browser-safe access, treat
+        as a real leak and follow the privileged-JWT fix flow.
+
+      If you can't determine which case applies from the codebase
+      alone, stop and report what you found.

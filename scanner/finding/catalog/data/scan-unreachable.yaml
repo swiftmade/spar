@@ -1,0 +1,45 @@
+id: scan.unreachable
+category: Scan engine
+default_severity: high
+states:
+  bad:
+    severity: high
+    title: "{{.Host}} was unreachable — checks aborted"
+    subtitle: "DNS resolved but neither https:// nor http:// answered."
+    why: |
+      `{{.Host}}` resolved in DNS but neither
+      `https://{{.Host}}/` nor `http://{{.Host}}/` returned a response.
+      HTTP/body-based checks were skipped — grading on DNS-only data
+      would be misleading.
+
+      Errors:
+      - HTTPS: `{{if .HTTPSError}}{{.HTTPSError}}{{else}}(none recorded){{end}}`
+      - HTTP: `{{if .HTTPError}}{{.HTTPError}}{{else}}(none recorded){{end}}`
+
+      Likely causes (rough frequency order): connection timeout (host
+      up in DNS but nothing listening, or a silent firewall drop);
+      connection refused (80/443 closed); DNS resolves to a private
+      IP and the SSRF guard refused (pass `--allow-private-ips` for
+      internal scans); the site is genuinely down; a network-layer
+      block that drops traffic before sending a block page.
+
+      DNS recon and DNS-side checks (SPF, DMARC, CAA, DNSSEC) ran.
+      Everything HTTP-based did not.
+    fix: |
+      Triage operationally:
+
+      1. Sanity-check the host from your laptop:
+         `curl -v --max-time 10 https://{{.Host}}/` and `http://`.
+         If both fail there too, it's not scanner-specific.
+      2. Check the DNS record isn't stale —
+         `dig +short {{.Host}}` should point at a host you still
+         operate. If decommissioned, delete the record.
+      3. From the host (or same network), confirm 80/443 are bound —
+         `ss -tnlp | grep -E ':80|:443'`. Restart the web server if
+         nothing is listening.
+      4. Check cloud security-group / firewall ingress allows 443
+         from `0.0.0.0/0`.
+      5. If a CDN sits in front, confirm the edge isn't filtering
+         scanner traffic at the network layer.
+
+      Re-run once `curl` succeeds.

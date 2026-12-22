@@ -1,0 +1,53 @@
+id: magento.setup
+category: Stack hardening
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "Magento setup wizard is not exposed"
+    subtitle: "/setup/ returns 401/403/404."
+  bad:
+    severity: critical
+    title: "Magento setup wizard is publicly exposed on {{.Host}}"
+    subtitle: "{{.URL}} renders the setup wizard."
+    why: |
+      `{{.URL}}` returned the Magento setup wizard.
+
+      The wizard can be coerced into reconnecting the store to an
+      attacker-controlled DB (reissuing admin creds). On older
+      Magento, setup endpoints chain into unauthenticated RCE CVEs.
+      Even read access discloses install state, version, and
+      modules.
+    fix: |
+      1. **Audit `admin_user` for unfamiliar accounts** if the wizard
+         was reachable. Check the Admin Activity log for
+         unauthorized actions. Rotate DB credentials defensively.
+      2. Block `/setup/` entirely at the web layer:
+         `location ^~ /setup/ { deny all; return 404; }`.
+         (Magento 2 guidance: keep `/setup` reachable only from
+         whitelisted admin IPs, or remove after install.)
+      3. For self-managed installs, delete `setup/` off disk after
+         the initial install; re-add only during planned
+         maintenance.
+    ai_prompt: |
+      Goal: add a web-server block for `/setup/` on the Magento host.
+
+      Evidence:
+        URL: {{.URL}}
+
+      Required (operator already did):
+        Audited `admin_user` and the Admin Activity log; rotated DB
+        creds if needed.
+
+      Verify the finding first:
+        Find the Magento web-server config (nginx site config /
+        `pub/.htaccess`).
+
+      Fix:
+        Add `location ^~ /setup/ { deny all; return 404; }` to the
+        nginx site config (or the Apache `LocationMatch` equivalent
+        in `pub/.htaccess`).
+
+      Verify the fix:
+        $ curl -sI {{.URL}} | head -1
+        Returns 404 or 403.

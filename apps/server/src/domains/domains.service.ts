@@ -1,0 +1,174 @@
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { Resolver } from 'node:dns/promises';
+import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
+import { and, eq, isNotNull, isNull, lt, or } from 'drizzle-orm';
+import { CONFIG, type Config } from '../config.js';
+import { DB, type Db } from '../db/db.module.js';
+import { assetProjects, assets, domains } from '../db/schema.js';
+import { FindingsStore } from '../scans/findings-store.js';
+import { SerialQueue } from '../serial-queue.js';
+import { parseScanOutput } from './scan-output.js';
+
+const MAX_OUTPUT_BYTES = 20 * 1024 * 1024;
+const CHECK_TIMEOUT_MS = 5 * 60 * 1000;
+
+/** The TXT record that proves control of a domain: `_spar.<hostname>` with value `spar-verification=<token>`. */
+export const verificationRecord = (hostname: string, token: string) => ({ name: `_spar.${hostname}`, value: `spar-verification=${token}` });
+
+/**
+ * Domains checked from outside with spar-scan (the scanner/ directory): headers, TLS, DNS, exposed files,
+ * leaked keys. A domain is checked only while its TXT record is in place: it is looked up before every
+ * check, so a domain that lapses or changes hands stops being checked. Checks run one at a time, and each
+ * domain at most every SPAR_DOMAIN_CHECK_HOURS.
+ */
+@Injectable()
+export class DomainsService implements OnApplicationBootstrap, OnApplicationShutdown {
+  private readonly log = new Logger(DomainsService.name);
+  private readonly queue = new SerialQueue();
+  /** The domain whose check is running: a tick that comes during a long check must not queue it again. */
+  private running: number | null = null;
+  private timer?: NodeJS.Timeout;
+  /** Replaced in tests. */
+  resolveTxt = (name: string) => this.resolver().resolveTxt(name);
+
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    @Inject(CONFIG) private readonly config: Config,
+    private readonly store: FindingsStore,
+  ) {}
+
+  onApplicationBootstrap() {
+    if (this.config.domainCheckIntervalMs <= 0) return;
+    const tick = () => void this.checkDue().catch((e) => this.log.warn(`Checking domains failed: ${(e as Error).message}`));
+    this.timer = setInterval(tick, 15 * 60 * 1000);
+    this.timer.unref();
+    tick();
+  }
+
+  onApplicationShutdown() {
+    clearInterval(this.timer);
+  }
+
+  /** Adds a domain (and puts it in a project); null when the hostname is already added. */
+  add(hostname: string, projectId?: number): number | null {
+    try {
+      return this.db.transaction((tx) => {
+        const asset = tx.insert(assets).values({ type: 'domain', name: hostname }).returning({ id: assets.id }).get();
+        tx.insert(domains).values({ assetId: asset.id, hostname, verificationToken: randomBytes(16).toString('hex') }).run();
+        if (projectId) tx.insert(assetProjects).values({ assetId: asset.id, projectId }).run();
+        return asset.id;
+      });
+    } catch (e) {
+      if ((e as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE') return null;
+      throw e;
+    }
+  }
+
+  /** Looks for the TXT record; once found, the domain is verified and its first check starts. */
+  async verify(assetId: number): Promise<{ verified: boolean; found: string[] }> {
+    const domain = this.db.select().from(domains).where(eq(domains.assetId, assetId)).get();
+    if (!domain) throw new Error('not a domain');
+    if (domain.verifiedAt) return { verified: true, found: [] };
+    const found = await this.lookupRecord(domain);
+    if (!found.includes(verificationRecord(domain.hostname, domain.verificationToken).value)) return { verified: false, found };
+    this.db.update(domains).set({ verifiedAt: new Date() }).where(eq(domains.assetId, assetId)).run();
+    void this.check(assetId).catch((e) => this.log.warn(`Checking ${domain.hostname} failed: ${(e as Error).message}`));
+    return { verified: true, found };
+  }
+
+  /** Checks one verified domain now; a request for a domain whose check is already waiting joins it. */
+  check(assetId: number): Promise<void> {
+    return this.queue.coalesce(`domain:${assetId}`, () => this.runCheck(assetId));
+  }
+
+  /** Every verified domain whose last check is older than the interval. */
+  async checkDue(now = Date.now()): Promise<void> {
+    const due = this.db
+      .select({ assetId: domains.assetId })
+      .from(domains)
+      .where(
+        and(
+          isNotNull(domains.verifiedAt),
+          or(isNull(domains.lastCheckedAt), lt(domains.lastCheckedAt, new Date(now - this.config.domainCheckIntervalMs))),
+        ),
+      )
+      .all();
+    for (const d of due) if (d.assetId !== this.running) await this.check(d.assetId);
+  }
+
+  idle(): Promise<void> {
+    return this.queue.idle();
+  }
+
+  private async lookupRecord(domain: { hostname: string; verificationToken: string }): Promise<string[]> {
+    return this.resolveTxt(verificationRecord(domain.hostname, domain.verificationToken).name).then(
+      (rows) => rows.map((chunks) => chunks.join('')),
+      () => [],
+    );
+  }
+
+  private async runCheck(assetId: number): Promise<void> {
+    const domain = this.db.select().from(domains).where(eq(domains.assetId, assetId)).get();
+    if (!domain?.verifiedAt) return;
+    this.running = assetId;
+    try {
+      await this.checkDomain(domain);
+    } finally {
+      this.running = null;
+    }
+  }
+
+  private async checkDomain(domain: typeof domains.$inferSelect): Promise<void> {
+    const assetId = domain.assetId;
+    const at = new Date();
+    let error: string | null = null;
+    const record = verificationRecord(domain.hostname, domain.verificationToken);
+    if (!(await this.lookupRecord(domain)).includes(record.value)) {
+      error = `The TXT record ${record.name} is gone, so spar stopped checking this domain. Put it back to resume.`;
+      this.db.update(domains).set({ lastCheckedAt: at, lastError: error }).where(eq(domains.assetId, assetId)).run();
+      return;
+    }
+    try {
+      const output = parseScanOutput(await this.runScanner(domain.hostname));
+      if (output.ok) this.store.apply(assetId, output.results, at, null);
+      else error = output.error;
+    } catch (e) {
+      error = (e as Error).message;
+    }
+    if (error) this.log.warn(`Checking ${domain.hostname}: ${error}`);
+    this.db.update(domains).set({ lastCheckedAt: at, lastError: error }).where(eq(domains.assetId, assetId)).run();
+  }
+
+  private runScanner(hostname: string): Promise<string> {
+    const args = ['--page-crawl-limit', '-1'];
+    if (this.config.dnsServer) args.push('--dns-server', this.config.dnsServer);
+    if (this.config.domainsAllowPrivate) args.push('--allow-private-ips');
+    args.push(hostname);
+    return new Promise((resolve, reject) => {
+      const child = spawn(this.config.scannerBin, args, { stdio: ['ignore', 'pipe', 'pipe'], timeout: CHECK_TIMEOUT_MS });
+      const out: Buffer[] = [];
+      let size = 0;
+      let stderr = '';
+      child.stdout.on('data', (b: Buffer) => {
+        size += b.length;
+        if (size > MAX_OUTPUT_BYTES) child.kill();
+        else out.push(b);
+      });
+      child.stderr.on('data', (b: Buffer) => (stderr = (stderr + b.toString()).slice(-2000)));
+      child.on('error', (e) => reject(new Error(`Could not run the site scanner (${this.config.scannerBin}): ${e.message}`)));
+      child.on('close', (code, signal) => {
+        if (signal) reject(new Error(size > MAX_OUTPUT_BYTES ? 'The check produced too much output.' : 'The check timed out.'));
+        else if (code !== 0) reject(new Error(stderr.trim() || `The site scanner exited with code ${code}.`));
+        else resolve(Buffer.concat(out).toString());
+      });
+    });
+  }
+
+  private resolver(): Resolver {
+    const r = new Resolver({ timeout: 5000, tries: 2 });
+    // A DNS-over-HTTPS server only means something to spar-scan; verification then uses the system resolver.
+    if (this.config.dnsServer && !this.config.dnsServer.startsWith('https://')) r.setServers([this.config.dnsServer]);
+    return r;
+  }
+}

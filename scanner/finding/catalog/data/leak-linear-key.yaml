@@ -1,0 +1,56 @@
+id: leak.linear-key
+category: Exposure
+default_severity: high
+states:
+  bad:
+    title: "Linear API key in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}} — full Linear workspace access as the issuing user."
+    why: |
+      Linear personal API key (`lin_api_…`) in:
+
+          {{.BundleURL}}
+
+      Personal keys inherit the issuing user's permissions. An
+      attacker can read every issue, comment, document, and roadmap
+      the user can see (often the company's full product plans),
+      create/edit/delete issues and projects as that user, and read
+      team identities.
+
+      Matched value (redacted): `{{.Redacted}}`
+      Context: `{{.Context}}`
+    fix: |
+      1. Linear → Settings → My Account → API → revoke this key
+         before this change ships.
+      2. Replace the automation with an **OAuth app** or **workspace
+         API key** scoped narrowly — both are narrower than a
+         personal key.
+      3. Move any Linear API call from the browser to a backend
+         route. The Linear API has no browser-safe auth.
+    ai_prompt: |
+      Goal: remove the leaked Linear API key from the client bundle
+      and proxy Linear API calls through a backend route.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Revoked the key in Linear settings and stored a scoped OAuth /
+        workspace API key in server-side secrets. Don't generate,
+        invent, or place a key in code.
+
+      Verify the finding first:
+        Grep for `lin_api_` and the first chars of {{.Redacted}}.
+        Check client-exposed env vars (`VITE_*`, `NEXT_PUBLIC_*`,
+        `PUBLIC_*`, `REACT_APP_*`). If you can't find the source,
+        stop and report.
+
+      Fix:
+        Remove the key from client-bundle files. Add a backend route
+        that calls `api.linear.app/graphql` with the new key from
+        server-only env. Replace client-side calls with fetches to
+        that route.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E 'lin_api_[A-Za-z0-9]+'
+        Should return nothing.

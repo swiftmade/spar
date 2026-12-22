@@ -1,0 +1,68 @@
+id: jenkins.exposed
+category: Stack hardening
+default_severity: high
+states:
+  good:
+    severity: info
+    title: "Jenkins isn't publicly reachable on {{.Host}}"
+    subtitle: "No Jenkins UI found on the public surface."
+    why: |
+      Jenkins should be reachable only from inside your network, a
+      VPN, or behind SSO. Yours isn't reachable from the open
+      internet.
+  warn:
+    title: "Jenkins login is publicly reachable on {{.Host}}"
+    subtitle: "{{.URL}} returns the Jenkins UI (login required). Move it behind VPN / SSO."
+    why: |
+      `{{.URL}}` returns a login-gated Jenkins UI. Better than
+      anonymous read, but a public login surface exposes you to
+      credential brute-force (Jenkins doesn't rate-limit by
+      default), HTTP-level CVEs in the core / plugins, and the
+      `/script` console where any auth bypass becomes RCE.
+    fix: |
+      Move Jenkins off the public internet:
+
+      1. Front it with a reverse proxy that IP-allowlists VPN +
+         office ranges (nginx `allow` / `deny`), OR
+      2. SSO-gate it (Cloudflare Access, oauth2-proxy, AWS ALB
+         OIDC), OR
+      3. Bind Jenkins to a private network entirely (Tailscale,
+         WireGuard, bastion, corporate VPN).
+
+      HTTP Basic auth in front is a stopgap if you can't VPN
+      immediately.
+
+      Verify: `curl -I {{.URL}}` from outside any VPN returns 403
+      from the proxy/firewall, not the Jenkins login page.
+  bad:
+    severity: critical
+    title: "Jenkins is publicly reachable WITH ANONYMOUS READ on {{.Host}}"
+    subtitle: "{{.URL}} returns the Jenkins dashboard without login. Job names, build logs, config XML readable."
+    why: |
+      `{{.URL}}` rendered the Jenkins dashboard with no auth — anonymous
+      read is on.
+
+      That leaks: every job name and recent build status; build console
+      output (frequently contains plaintext credentials echoed by CI
+      scripts, deploy keys, registry creds); job configuration XML
+      (Groovy build scripts often with hardcoded creds); Jenkins and
+      plugin versions for CVE matching. The `/script` admin console is
+      the usual path to RCE on misconfigured installs.
+    fix: |
+      Treat this as a credential-exposure incident.
+
+      1. **Audit recent build console output for credentials** —
+         rotate anything that may have been echoed (tokens, deploy
+         keys, registry creds). Audit `users.xml` for unfamiliar
+         accounts and recent builds for unauthorized triggers.
+      2. **Disable anonymous access** — Manage Jenkins → Security:
+         Authorization → "Logged-in users can do anything" (or
+         matrix-based). Uncheck **every** Anonymous permission,
+         including Read.
+      3. **Move Jenkins behind VPN / IP allowlist / SSO** — see the
+         warn-state fix.
+      4. **Disable the script console** if unused — Manage Jenkins
+         → Script Approval → remove access.
+
+      Verify: anonymous `curl -I {{.URL}}` returns a login redirect
+      or 403 from the proxy. The dashboard should not load.

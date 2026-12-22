@@ -1,0 +1,69 @@
+id: leak.db-url
+category: Exposure
+default_severity: critical
+states:
+  bad:
+    title: "Database URL with credentials in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}} — anyone can connect to `{{.DBHost}}` and read or destroy the data."
+    why: |
+      Database connection string with embedded credentials in:
+
+          {{.BundleURL}}
+
+      Scheme: `{{.Scheme}}` · Host: `{{.DBHost}}`
+
+      `<scheme>://<user>:<password>@<host>/<db>` grants whoever holds
+      it the full DB privileges for that user — read every row, drop
+      tables, run arbitrary queries. For managed DBs reachable over
+      the internet (Supabase, Neon, PlanetScale, MongoDB Atlas,
+      Upstash, etc.), no network access required.
+
+      Matched value (redacted): `{{.Redacted}}`
+      Context: `{{.Context}}`
+    fix: |
+      1. Rotate the DB password at the provider before this change
+         ships. If this user is the project's admin/root, also create
+         a least-privileged user for the app.
+      2. Restrict ingress to specific source IPs / VPCs if not already.
+      3. Audit the query log for the last 14 days.
+      4. Move all DB access to a backend route, OR (for Supabase-style
+         RLS-enforced APIs) keep the public anon key in the client and
+         RLS policies do the gating — but the password-bearing URL
+         still has to go.
+      5. Remove any `VITE_DATABASE_URL` / `NEXT_PUBLIC_DATABASE_URL` /
+         `PUBLIC_DATABASE_URL` / `REACT_APP_DATABASE_URL` env vars.
+    ai_prompt: |
+      Goal: remove the credential-bearing DB URL from the client bundle.
+      Browser code must never connect directly to the database — either
+      via a backend API or via an RLS-enforced API with the anon key.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+        Scheme: {{.Scheme}}
+        Host: {{.DBHost}}
+
+      Required (operator already did):
+        Rotated the DB password at the provider. Stored the new URL in
+        server-side secrets. Don't generate, invent, or place a URL
+        with credentials in code.
+
+      Verify the finding first:
+        Grep for `{{.Scheme}}://`, `postgres://`, `postgresql://`,
+        `mysql://`, `mongodb://`, `mongodb+srv://`, `redis://` in
+        client-bundled files. Check `VITE_DATABASE_URL` /
+        `NEXT_PUBLIC_DATABASE_URL` / `PUBLIC_DATABASE_URL` /
+        `REACT_APP_DATABASE_URL` env vars. If you can't find the
+        source, stop and report.
+
+      Fix:
+        Remove the URL from client-bundled files and any client-
+        exposed env vars. Move DB calls to a backend route reading
+        `DATABASE_URL` from server-only env. If this project uses
+        Supabase or another RLS-enforced API, keep the anon key in the
+        client and let RLS policies do the gating — the password URL
+        still goes.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E '(postgres|postgresql|mysql|mongodb|redis)(\+srv)?://[^@/]+:[^@/]+@'
+        Should return nothing.

@@ -1,0 +1,90 @@
+id: exposure.vcs-files
+category: Exposure
+default_severity: high
+states:
+  good:
+    severity: info
+    title: "No version-control or editor artifacts exposed on {{.Host}}"
+    subtitle: "{{.Candidates}} dev-artifact paths probed (SVN/Hg/Bzr, .DS_Store, IDE configs, .npmrc, lockfiles) — none reachable."
+    why: |
+      Common "accidentally committed" dev artifacts not reachable on
+      yours.
+  bad:
+    title: "Dev artifacts exposed on {{.Host}}"
+    subtitle: "Found at `{{.URL}}`. Reveals stack details, file structure, or credentials depending on the file."
+    why: |
+      Dev artifacts on the doc root:
+
+      {{range .Hits}}      - `{{.URL}}` → {{.Kind}}, status {{.Status}}
+      {{end}}
+
+      What each leaks:
+      - `.svn/` / `.hg/` / `.bzr/` — full repo + history can be
+        reconstructed.
+      - `.DS_Store` — every file/dir the dev had in the project
+        root.
+      - `.idea/workspace.xml` / `.vscode/settings.json` — IDE config,
+        sometimes internal URLs or run-config secrets.
+      - `.npmrc` — often holds `_authToken=` for npm. If leaked,
+        attacker publishes malicious updates.
+      - Lockfiles (`composer.lock` / `package-lock.json` / `yarn.lock`
+        / `Gemfile.lock`) — full dep list with exact versions. Trivial
+        CVE-shopping.
+      - `.gitignore` / `.dockerignore` — hints at adjacent files.
+    fix: |
+      Dev artifacts are publicly reachable on `{{.Host}}`. Copy the agent
+      prompt below into Cursor or Claude Code — it will fix the publish
+      pipeline and add stack-appropriate blocks using
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}your repo
+      and detected hosting{{end}}.
+
+      If `.npmrc` with an npm publish token was exposed, rotate it first at
+      https://www.npmjs.com/settings/~/tokens before running the prompt.
+    ai_prompt: |
+      ## Observed stack
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}Limited external signals — inspect the repo for deploy/hosting config{{end}}
+
+      ## Goal
+      Dev artifacts must not be published to the web root, and any paths
+      already live must return 404/403 for visitors.
+
+      ## Evidence
+      {{range .Hits}}      - {{.URL}} ({{.Kind}})
+      {{end}}
+
+      ## 1. Autonomous (do first)
+      - Inspect how production is built and published: `Dockerfile`,
+        `.dockerignore`, CI workflows, `package.json` scripts, static host
+        configs (`vercel.json`, `netlify.toml`, `render.yaml`, `wrangler.toml`).
+      - Stop copying the repo root — deploy only the build output directory
+        (`dist/`, `build/`, `out/`, `.next/static`, `public/` as appropriate).
+      - Add dev-artifact patterns to `.dockerignore` / CI exclude lists:
+        `.svn`, `.hg`, `.bzr`, `.DS_Store`, `.idea`, `.vscode`, `.npmrc`,
+        `*.lock`, `.env*`.
+      - Add a deny/block for these paths in the layer that matches the stack:
+      {{if .HasVercel}}  - Vercel: `vercel.json` `rewrites` or `headers` to block dotfiles/lockfiles.{{end}}
+      {{if .HasNetlify}}  - Netlify: `netlify.toml` redirects or `_headers`.{{end}}
+      {{if .HasRender}}  - Render: fix publish root (rewrites do NOT hide files already on CDN) and redeploy.{{end}}
+      {{if .HasCloudflare}}  - Cloudflare: add or extend a Worker / WAF custom rule in repo (`wrangler.toml`) if present.{{end}}
+      {{if .HasNginx}}  - nginx in repo: deny dotfiles and lockfiles in the site config.{{end}}
+      - Use terminal/MCP tools; do not ask the human to edit files you can change.
+
+      ## 2. Manual (human only if step 1 cannot complete)
+      {{if .HasCloudflare}}If no Worker/WAF config exists in the repo:
+      1. Open https://dash.cloudflare.com/ and select the zone for `{{.Host}}`
+      2. Go to **Security** → **WAF** → **Custom rules** → **Create rule**
+      3. Block requests whose URI path matches exposed artifact patterns
+         (e.g. `/.env`, `/.npmrc`, `/.DS_Store`, `/.svn/*`, lockfiles)
+      4. Deploy and confirm blocked paths return 403/404
+      {{end}}
+      If any exposed hit was `.npmrc` with `_authToken=`:
+      1. Open https://www.npmjs.com/settings/~/tokens
+      2. **Revoke** the compromised token
+      3. Store the replacement only in CI/platform secrets — never in the publish artifact
+
+      ## 3. Verify
+      Run (or ask the agent to run):
+        for p in .svn/entries .DS_Store .npmrc package-lock.json; do
+          curl -o /dev/null -s -w "$p %{http_code}\n" "https://{{.Host}}/$p"
+        done
+      All probed paths must return 404 or 403.

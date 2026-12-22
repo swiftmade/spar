@@ -1,0 +1,50 @@
+id: exposure.subdomain-takeover
+category: Exposure
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "No subdomain takeover risk on {{.Host}}"
+    subtitle: "CNAME points at {{.Service}} and the service is live."
+    why: |
+      `{{.Host}}`'s CNAME (`{{.CNAME}}`) targets **{{.Service}}**, and
+      the service responded with real content — no "no such project"
+      fingerprint. No dangling pointer to claim.
+  bad:
+    severity: critical
+    title: "{{.Host}} vulnerable to subdomain takeover via dangling CNAME to {{.Service}}"
+    subtitle: "{{.URL}} returns the '{{.Service}} project not found' page. Anyone can register that project name and own this subdomain."
+    why: |
+      `{{.Host}}` CNAMEs to `{{.CNAME}}` → **{{.Service}}**. Fetching
+      `{{.URL}}` returned HTTP {{.Status}} with the canonical "no such
+      site/project/app" marker for that service:
+
+          {{.MatchedMarker}}
+
+      Most services let anyone register a project at any unused name
+      (free, no verification). Whoever claims `{{.CNAME}}` serves
+      content under `{{.Host}}` — your domain, your TLS, your cookies.
+
+      What that enables: cookie theft / session impersonation if the
+      apex sets `Domain=.{{.Host}}` cookies; perfectly-spoofed
+      phishing (right domain, real Let's Encrypt cert); OAuth
+      redirect abuse if `{{.Host}}` is in any allowed-redirect list;
+      CSP bypass for policies that whitelist `*.{{.Host}}`.
+
+      One of the highest-impact DNS misconfigs.
+    fix: |
+      Reclaim or remove. Pick one:
+
+      - **Reclaim**: re-create the {{.Service}} project at the same
+        name. GitHub Pages → create the repo and re-enable Pages.
+        Heroku → recreate the app and re-add the custom domain.
+        Vercel/Netlify → recreate the project, add the domain. S3 →
+        recreate the bucket (S3 names are global — may be taken). If
+        taken, fall back to removal.
+      - **Remove**: delete the CNAME at your DNS provider. Verify
+        `dig {{.Host}} +short` returns empty / NXDOMAIN.
+
+      Also check whether other records (A, AAAA, MX, TXT) exist for
+      `{{.Host}}` — DNS state has clearly drifted; clean those too.
+
+      Re-run the scan to confirm the finding disappears.

@@ -1,0 +1,79 @@
+id: laravel.telescope
+category: Stack hardening
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "Laravel Telescope is not publicly exposed"
+    subtitle: "/telescope returns 401/403/404, or Telescope isn't installed."
+  bad:
+    severity: critical
+    title: "Laravel Telescope is publicly exposed on {{.Host}}"
+    subtitle: "{{.URL}} renders the Telescope dashboard without authentication."
+    why: |
+      `{{.URL}}` returned the Telescope app shell.
+
+      Telescope captures: every HTTP request with full headers and
+      body (login POSTs with passwords, password-reset tokens,
+      payment-form submissions); every DB query with bound parameter
+      values (anything written to `users`, `password_resets`,
+      `personal_access_tokens`); mail being sent (password-reset
+      and email-verification messages with their unique tokens);
+      queue job payloads; cache reads/writes (often session data);
+      stack traces.
+
+      Public Telescope = effective read-only DB access + real-time
+      stream of new logins / token issuances. Treat as compromise.
+    fix: |
+      1. **Treat captured data as fully compromised.** Truncate
+         `telescope_entries`, `telescope_entries_tags`,
+         `telescope_monitoring`. Rotate any credential that flowed
+         through requests during the exposure window (recently-reset
+         passwords, recently-issued tokens, OAuth callbacks). Audit
+         `users` and `personal_access_tokens` for entries created
+         during the window.
+      2. Recommended: **disable Telescope in production entirely**.
+         In `config/telescope.php`, set
+         `'enabled' => env('TELESCOPE_ENABLED', false)`. Conditionally
+         register `TelescopeServiceProvider` only on `local` env in
+         `AppServiceProvider::register()`. Remove
+         `App\Providers\TelescopeServiceProvider::class` from
+         `config/app.php`'s `providers` array.
+      3. If you must have Telescope in prod, gate it: define the
+         `viewTelescope` gate in
+         `app/Providers/TelescopeServiceProvider.php`, and set
+         `'middleware' => ['web', Authorize::class]` in
+         `config/telescope.php`.
+    ai_prompt: |
+      Goal: disable Telescope in production (preferred) or gate it
+      behind auth.
+
+      Evidence:
+        URL: {{.URL}}
+
+      Required (operator already did):
+        Truncated `telescope_entries*` tables. Rotated credentials
+        that could have been captured. Audited `users` and
+        `personal_access_tokens` for entries created during the
+        exposure window. Don't generate or invent credentials in
+        code.
+
+      Verify the finding first:
+        Find `config/telescope.php`, `app/Providers/TelescopeServiceProvider.php`,
+        `app/Providers/AppServiceProvider.php`, and `config/app.php`.
+
+      Fix (preferred — disable in prod):
+        In `config/telescope.php`, set `'enabled' => env('TELESCOPE_ENABLED', false)`.
+        In `AppServiceProvider::register()`, wrap the Telescope
+        provider registration with `if ($this->app->environment('local'))`.
+        Remove `App\Providers\TelescopeServiceProvider::class` from
+        `config/app.php`'s `providers` array.
+
+      Fix (gate in prod, only if Telescope is genuinely needed):
+        Implement `gate()` in `TelescopeServiceProvider` using the
+        project's existing admin check; set middleware to `['web',
+        Authorize::class]` in `config/telescope.php`.
+
+      Verify the fix:
+        $ curl -sI {{.URL}} | head -1
+        Returns 404 (disabled path) or 302/403 (gated path), not 200.

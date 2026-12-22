@@ -1,0 +1,59 @@
+id: transport.cert-revoked
+category: Transport security
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "TLS certificate for {{.Host}} is not revoked"
+    subtitle: "OCSP responder returned `good`."
+    why: |
+      OCSP query to the responder in the certificate returned `good` —
+      the CA has not revoked this cert.
+  bad:
+    severity: critical
+    title: "TLS certificate for {{.Host}} is REVOKED"
+    subtitle: "Revoked on {{.RevokedAt}} ({{.RevocationReason}}). Browsers that check OCSP refuse to connect."
+    why: |
+      OCSP responder returned `revoked`:
+
+      - **Revoked at:** `{{.RevokedAt}}`
+      - **Reason:** `{{.RevocationReason}}`
+      - **Subject:** `{{.Subject}}`
+      - **Issuer:** `{{.Issuer}}`
+
+      A revoked cert is the CA formally saying "this cert is no longer
+      valid." Common reasons:
+
+      - **`key-compromise`** — the private key was leaked. Until you
+        rotate, anyone with that key can impersonate your site.
+      - **`ca-compromise`** — the issuing CA itself was compromised.
+      - **`superseded`** — replaced by a newer cert and revoked for
+        cleanliness.
+      - **`cessation-of-operation`** — the entity stopped using it.
+
+      Browser impact: Firefox always checks; Chrome via CRLSets +
+      OCSP-Must-Staple; Safari on macOS checks. Enterprise proxies
+      generally do. Anything that does shows a full-page warning.
+
+      The fact that the revoked cert is *still being served* means your
+      issuance/deploy pipeline never picked up the replacement — and if
+      the reason was `key-compromise`, the leaked private key is still
+      live on the origin.
+    fix: |
+      1. If `{{.RevocationReason}}` is `key-compromise`, treat as an
+         incident:
+         - Generate a brand-new keypair (don't reuse any old material).
+         - Audit recent CA issuance logs for unexpected certs on the
+           old key.
+         - Investigate how the key leaked (logs, recent intrusions,
+           backups).
+      2. Re-issue and deploy:
+         - certbot: `certbot certonly --force-renewal -d {{.Host}}`.
+         - Managed (Cloudflare / Vercel / Netlify / ACM): trigger
+           re-issuance in the dashboard.
+         - Commercial CA: order a replacement, install, restart the
+           TLS-terminating service.
+      3. Confirm with
+         `openssl s_client -connect {{.Host}}:443 -servername {{.Host}} -status < /dev/null 2>&1 | grep -A1 'OCSP Response Status'`
+         — expect `OCSP Response Status: successful` and
+         `Cert Status: good`.

@@ -1,0 +1,51 @@
+id: dns.caa
+category: DNS
+default_severity: low
+tags: [extra-hardening]
+states:
+  good:
+    severity: info
+    title: "{{.Host}} publishes CAA records ({{.Count}})"
+    subtitle: "Only the CAs you've authorized can issue certificates for this domain."
+    why: |
+      CAA lets you tell every public CA "only these issuers may produce
+      certificates for my domain." All public CAs check CAA before
+      issuance.
+
+      Records found on `{{.Host}}`:
+
+      {{range .Records}}      - `{{.Tag}}: {{.Value}}`
+      {{end}}
+  warn:
+    title: "No CAA records on {{.Host}}"
+    subtitle: "Any public CA can issue a cert for your domain, including ones an attacker fraudulently obtains."
+    why: |
+      No CAA record on `{{.Host}}`.
+
+      With no CAA, any CA in the public trust stores (hundreds) can
+      issue a cert if an attacker completes a domain-validation flow
+      (BGP/DNS hijack, compromised registrar email, misdirected
+      validation message). With CAA limiting issuance to the CA you
+      actually use, the attacker has to compromise that specific CA —
+      orders of magnitude harder.
+
+      One-time DNS edit. Defense in depth, not catastrophic to skip.
+    fix: |
+      Publish CAA records at your DNS provider for `{{.Host}}`:
+
+          {{.Host}}.  IN CAA 0 issue "letsencrypt.org"
+          {{.Host}}.  IN CAA 0 issuewild ";"
+          {{.Host}}.  IN CAA 0 iodef "mailto:security@{{.Host}}"
+
+      - `issue` — list every CA you use (Cloudflare, AWS, DigiCert,
+        etc.). Replace `letsencrypt.org`.
+      - `issuewild` — `;` means no wildcard certs. Replace with a CA
+        name if you do use wildcards.
+      - `iodef` — CAs send violation reports here when issuance is
+        refused. Early warning of attempted misissuance.
+
+      Verify: `dig CAA {{.Host}} +short`.
+
+      Major DNS providers (Cloudflare, Route 53, Google Cloud DNS,
+      DNSimple) support CAA in their UI. Legacy ones may not — moving
+      DNS is the fix if so.

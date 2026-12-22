@@ -1,0 +1,42 @@
+id: transport.tls-weak-versions
+category: Transport security
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "{{.Host}} only speaks modern TLS"
+    subtitle: "Deprecated TLS 1.0 and 1.1 not reachable."
+    why: |
+      We probed TLS 1.0, 1.1, 1.2, and 1.3. Only modern versions
+      completed. Versions reachable: `{{.Versions}}`.
+  bad:
+    title: "Deprecated TLS versions reachable on {{.Host}}"
+    subtitle: "{{.Host}} still accepts {{.WeakVersions}} — browsers, PCI, and most compliance frameworks have deprecated these."
+    why: |
+      TLS handshake completed against `{{.WeakVersions}}`. Versions
+      reachable: `{{.Versions}}`.
+
+      Why this matters:
+
+      - Modern browsers don't negotiate TLS 1.0/1.1 anymore — real
+        users won't downgrade. Keeping them open helps no one but old
+        bots and attackers.
+      - PCI DSS and most compliance regimes require TLS 1.2+.
+      - TLS 1.0/1.1 have protocol weaknesses (BEAST, POODLE, weak
+        ciphers) exploitable in specific scenarios.
+    fix: |
+      Disable TLS 1.0 and 1.1 at the layer that terminates TLS.
+
+      - **CDN / managed host** (Cloudflare, CloudFront, Vercel, Fastly,
+        Netlify): set minimum TLS version to 1.2 in the dashboard.
+      - **nginx**: `ssl_protocols TLSv1.2 TLSv1.3;` in the server block.
+      - **Apache**: `SSLProtocol -all +TLSv1.2 +TLSv1.3`.
+      - **Caddy**: TLS 1.2 is the default minimum since v2; verify
+        there's no `tls { protocols ... }` override.
+
+      Verify:
+
+          openssl s_client -connect {{.Host}}:443 -tls1
+          openssl s_client -connect {{.Host}}:443 -tls1_1
+
+      Both should fail. `-tls1_2` and `-tls1_3` should succeed.

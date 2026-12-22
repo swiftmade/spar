@@ -1,0 +1,53 @@
+id: railway.config-exposed
+category: Stack hardening
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "Railway deploy config isn't publicly accessible"
+    subtitle: "/railway.json and /railway.toml aren't reachable."
+  bad:
+    title: "Railway config file publicly downloadable"
+    subtitle: "{{.URL}} returns deploy config."
+    why: |
+      Railway deploy config leaking:
+
+      {{range .Hits}}      - `{{.URL}}` (HTTP {{.Status}}) — `{{.BodyPreview}}`
+      {{end}}
+
+      Exposes: build commands and Nixpacks pack config; deploy
+      settings (start command, healthcheck path, restart policy);
+      replicas and region. Worst case: a `nixpacks.toml` referenced
+      from `railway.toml` that includes private package-registry
+      tokens in pre-install commands.
+    fix: |
+      Move config out of the published web root.
+
+      1. Config should be at the project root, not in `public/` /
+         `dist/` / `build/`.
+      2. If a static framework copies project root, exclude
+         `railway.json`, `railway.toml`, `nixpacks.toml` from the
+         publish output.
+
+      Verify: `curl -I {{.URL}}` returns 404.
+    ai_prompt: |
+      Goal: stop Railway/nixpacks config files from being served as
+      static assets.
+
+      Evidence:
+      {{range .Hits}}      - {{.URL}}
+      {{end}}
+
+      Verify the finding first:
+        Find `railway.json`, `railway.toml`, `nixpacks.toml` in
+        the repo. Check whether copies exist in the static output
+        directory.
+
+      Fix:
+        Ensure these files live only at the project root. If the
+        framework copies project root into the static output,
+        exclude them.
+
+      Verify the fix:
+        $ curl -sI {{.URL}} | head -1
+        Returns 404.

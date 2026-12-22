@@ -1,0 +1,63 @@
+id: leak.mapbox-secret
+category: Exposure
+default_severity: critical
+states:
+  bad:
+    title: "Mapbox SECRET token in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}}. Public tokens (`pk.*`) are meant for browsers — this one starts with `sk.` and is server-only."
+    why: |
+      Mapbox **secret** access token in:
+
+          {{.BundleURL}}
+
+      Mapbox token types:
+
+      - `pk.*` public — designed to ship in browsers. We don't flag.
+      - `sk.*` secret — server-only. Can have any scope granted in
+        the account dashboard including `tokens:write`,
+        `styles:write`, `tilesets:write`, `uploads:*`. An attacker
+        can replace map styles, push new tiles, or mint more tokens.
+
+      What we found is `sk.*`.
+
+      Matched value (redacted): `{{.Redacted}}`
+      Context: `{{.Context}}`
+    fix: |
+      1. Revoke at https://account.mapbox.com/access-tokens/ before
+         this change ships.
+      2. Issue a new secret token only if needed server-side; browser
+         code only needs a `pk.*` token.
+      3. Audit recent account activity (token usage, style edits,
+         tileset uploads) for the last 14 days.
+      4. Replace client-side `sk.*` references with the project's
+         public `pk.*` token. Move any genuinely-secret-scope calls
+         (rare — usually `tilesets`/`uploads`) to a backend route.
+    ai_prompt: |
+      Goal: replace `sk.*` Mapbox token references in the client bundle
+      with the project's `pk.*` token. Move any genuinely-secret-scope
+      calls to a backend route.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Revoked the `sk.*` token in account.mapbox.com and (if needed)
+        stored a new secret token in server-side secrets. Don't
+        generate, invent, or place a token in code.
+
+      Verify the finding first:
+        Grep for `sk.eyJ` and the first chars of {{.Redacted}}. Check
+        client-exposed env vars (`VITE_MAPBOX_SECRET_*`,
+        `NEXT_PUBLIC_MAPBOX_SECRET_*`, etc.). If you can't find the
+        source, stop and report.
+
+      Fix:
+        Replace `sk.*` token references with the project's public
+        `pk.*` token in client code. For any code that needs secret
+        scope (e.g. uploading tilesets), add a backend route that
+        reads `MAPBOX_SECRET_TOKEN` from server-only env.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E 'sk\.eyJ'
+        Should return nothing. Only `pk.*` Mapbox tokens remain.

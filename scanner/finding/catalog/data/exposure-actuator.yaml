@@ -1,0 +1,95 @@
+id: exposure.actuator
+category: Exposure
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "Spring actuator endpoints are not publicly reachable"
+    subtitle: "Probed seven common actuator paths; none returned a Spring actuator response."
+    why: |
+      Spring Boot actuator (`/actuator/env`, `/heapdump`, etc.)
+      exposes runtime config, beans, and JVM heap. Internal use only.
+      Yours aren't reachable.
+  bad:
+    title: "Spring actuator endpoints are publicly reachable"
+    subtitle: "{{.URL}} returns a Spring actuator response."
+    why: |
+      Recognizable actuator responses on:
+
+      {{range .Hits}}      - `{{.URL}}` → {{.BodyPreview}}
+      {{end}}
+
+      What each leaks:
+      - `/actuator/env` — every Spring property. DB connection
+        strings (with passwords), API keys, cloud credentials,
+        secret-manager URIs, JWT signing keys.
+      - `/actuator/heapdump` — full JVM heap. Every live object
+        including in-memory tokens and session data.
+      - `/actuator/info` — git commit, build version.
+      - `/actuator/configprops` — full property tree (often
+        equivalent to env).
+      - `/actuator/mappings` — every URL, including internal admin
+        endpoints.
+
+      With `env`, an attacker has DB credentials. With `heapdump`,
+      session tokens. Treat as full compromise.
+    fix: |
+      1. **Treat every credential the app loads as compromised.**
+         Rotate before the code change ships: DB passwords for every
+         configured DataSource; cloud credentials (AWS / GCP / Azure)
+         used by the app; every `*_SECRET`/`*_TOKEN`/`*_KEY` in Spring
+         config; JWT/HMAC signing keys (invalidates existing tokens —
+         that's correct). Audit cloud activity logs for the last 14
+         days.
+      2. In `application.yml`, move actuator to an internal port:
+         ```
+         management:
+           server: { port: 8081, address: 127.0.0.1 }
+           endpoints:
+             web:
+               exposure:
+                 include: health,info
+                 exclude: env,heapdump,beans,configprops,loggers,mappings,threaddump
+         ```
+      3. Add Spring Security auth on `EndpointRequest.toAnyEndpoint()`
+         even on the internal port.
+      4. Web-layer defense in depth:
+         `location /actuator/ { deny all; return 404; }`.
+    ai_prompt: |
+      Goal: restrict Spring actuator endpoints — move to a localhost-
+      only management port, restrict exposure to safe endpoints, and
+      require auth.
+
+      Evidence:
+        Public URLs returning actuator data:
+      {{range .Hits}}      - {{.URL}}
+      {{end}}
+
+      Required (operator already did):
+        Rotated every credential the app's environment had access to
+        (DB passwords, cloud creds, signing keys). Don't generate or
+        invent credentials in code.
+
+      Verify the finding first:
+        Find `application.yml` / `application.properties`. Look at
+        the current `management.endpoints.web.exposure` and
+        `management.server` config. Find the Spring Security config
+        (`SecurityFilterChain` bean or `WebSecurityConfigurerAdapter`
+        subclass). If you can't locate the Spring config, stop and
+        report.
+
+      Fix:
+        In `application.yml`, set `management.server.port: 8081` and
+        `management.server.address: 127.0.0.1`. Set
+        `management.endpoints.web.exposure.include: health,info` and
+        exclude `env,heapdump,beans,configprops,loggers,mappings,
+        threaddump`. Add a `SecurityFilterChain` bean that matches
+        `EndpointRequest.toAnyEndpoint()` and requires
+        `hasRole("ACTUATOR")` with `httpBasic`. Add a
+        `/actuator/` deny rule to the public web-server config.
+
+      Verify the fix:
+        $ curl -I https://{{.Host}}/actuator/env
+        Should return 404. From the host:
+        `curl -u user:pass http://127.0.0.1:8081/actuator/health`
+        should succeed with auth.

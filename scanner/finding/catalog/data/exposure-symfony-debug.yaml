@@ -1,0 +1,76 @@
+id: exposure.symfony-debug
+category: Exposure
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "Symfony is not running with the debug profiler exposed"
+    subtitle: "A bogus route didn't return a Symfony debug exception page."
+    why: |
+      Symfony debug pages and `/_profiler` are dev-only — leak env,
+      config, request, and recent profiles. Yours aren't reachable.
+  bad:
+    title: "Symfony is running with debug exposure enabled in production"
+    subtitle: "A bogus route returned a Symfony debug exception page."
+    why: |
+      Bogus route returned a Symfony debug exception page —
+      `APP_ENV=dev` (or `APP_DEBUG=1`) is set on a publicly reachable
+      Symfony app.
+
+      BodyPreview: `{{.BodyPreview}}`
+
+      Leaks: per-request stack trace with absolute paths, failing
+      SQL with parameter values, template chain. Via
+      `/_profiler/` — every recent request profile, including
+      bodies and headers (login attempts with credentials, form
+      posts). Via `/_profiler/phpinfo` — full phpinfo dump.
+    fix: |
+      1. **Treat profiler-captured data as leaked.** Recent login
+         POSTs and password-reset flows are visible. Invalidate
+         recent logins; rotate any secret visible in env/config
+         dumps.
+      2. Set `APP_ENV=prod` and `APP_DEBUG=0` in production `.env`.
+         Restart workers.
+      3. In `config/bundles.php`, confirm WebProfilerBundle and
+         DebugBundle are gated to `dev`/`test` only.
+      4. `php bin/console cache:clear --env=prod && cache:warmup
+         --env=prod`.
+      5. Web-layer defense in depth:
+         `location ^~ /_profiler/ { deny all; return 404; }`
+         and `/_wdt/`.
+    ai_prompt: |
+      Goal: set `APP_ENV=prod` / `APP_DEBUG=0` and gate the dev
+      bundles (WebProfilerBundle, DebugBundle) to non-prod
+      environments only.
+
+      Evidence:
+        URL: {{.URL}}
+
+      Required (operator already did):
+        Invalidated recent sessions and rotated any secret that may
+        have appeared in profiler data. Set production env vars on
+        the host. Don't generate or invent credentials in code.
+
+      Verify the finding first:
+        Find `.env`, `.env.local`, `config/bundles.php`,
+        `config/packages/web_profiler.yaml`, and
+        `config/packages/dev/web_profiler.yaml`. Check whether
+        `WebProfilerBundle` / `DebugBundle` are accidentally enabled
+        in `prod`. Check `config/routes/dev/web_profiler.yaml` for
+        prod-leaking route configs. If you can't find the Symfony
+        skeleton, stop and report.
+
+      Fix:
+        In `config/bundles.php`, ensure
+        `WebProfilerBundle::class => ['dev' => true, 'test' => true]`
+        and same for `DebugBundle`. Remove any `'prod' => true`.
+        Make sure no `config/routes/web_profiler.yaml` exists at the
+        root level (only `config/routes/dev/web_profiler.yaml`). Add
+        `/_profiler/` and `/_wdt/` deny rules to the web-server
+        config.
+
+      Verify the fix:
+        $ curl -s {{.URL}} | grep -E 'symfony|profiler|web-profiler'
+        Should return nothing. On the host,
+        `php bin/console about | grep -i 'Env\|Debug'` shows
+        `Environment: prod`, `Debug: false`.

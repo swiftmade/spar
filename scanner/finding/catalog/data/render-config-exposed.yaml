@@ -1,0 +1,51 @@
+id: render.config-exposed
+category: Stack hardening
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "Render deploy config isn't publicly accessible"
+    subtitle: "/render.yaml isn't reachable."
+  bad:
+    title: "Render config file publicly downloadable"
+    subtitle: "{{.URL}} returns the deploy config."
+    why: |
+      Render deploy config leaking:
+
+      {{range .Hits}}      - `{{.URL}}` (HTTP {{.Status}}) — `{{.BodyPreview}}`
+      {{end}}
+
+      Exposes: service topology (every web/worker/cron/static
+      service Render runs); build/deploy commands; `envVarGroups`
+      (names of env-var groups and which services consume them —
+      not the values, but a target list); disk/DB/Redis references.
+    fix: |
+      `render.yaml` should be at the project root, not in the
+      published web root.
+
+      1. Verify file placement — should be at repo root, not in
+         `public/` / `dist/` / `build/` / framework publish dir.
+      2. If a static framework copies project root, exclude
+         `render.yaml` from the static-output directory.
+
+      Verify: `curl -I {{.URL}}` returns 404.
+    ai_prompt: |
+      Goal: stop Render's `render.yaml` from being served as a
+      static asset.
+
+      Evidence:
+      {{range .Hits}}      - {{.URL}}
+      {{end}}
+
+      Verify the finding first:
+        Find `render.yaml` in the repo. Check whether a copy exists
+        in the framework's static-output directory.
+
+      Fix:
+        Ensure `render.yaml` lives only at the project root. If the
+        framework copies project root into the static output,
+        exclude it.
+
+      Verify the fix:
+        $ curl -sI {{.URL}} | head -1
+        Returns 404.

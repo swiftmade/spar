@@ -1,0 +1,73 @@
+id: wordpress.config-backup
+category: Stack hardening
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "No wp-config.php backup files are publicly accessible"
+    subtitle: "Probed eight common backup paths; none returned wp-config contents."
+    why: |
+      Editor backups (`.bak`, `.swp`, `.save`, `~`, `.old`, `.txt`)
+      next to `wp-config.php` are served as plain text — they leak DB
+      creds and auth keys. None reachable on yours.
+  bad:
+    severity: critical
+    title: "A backup of wp-config.php is publicly downloadable"
+    subtitle: "{{.URL}} returns the contents of {{.Path}} — DB credentials in plaintext."
+    why: |
+      `{{.URL}}` returned `wp-config.php`-like content. Web servers
+      serve non-`.php` files as plain text.
+
+      Contains: DB credentials (`DB_NAME`, `DB_USER`, `DB_PASSWORD`,
+      `DB_HOST`) — if the DB accepts external connections (most
+      managed MySQL does), attacker connects directly. Auth keys and
+      salts that sign WordPress sessions — with them, attacker forges
+      sessions for any user including admins. `$table_prefix` —
+      useful for SQL injection in unpatched plugins.
+
+      Treat as full compromise.
+    fix: |
+      1. **Treat all wp-config contents as fully compromised.**
+         Rotate the DB password (DB UI or `mysqladmin password`;
+         update `DB_PASSWORD` in `wp-config.php`). Generate new
+         keys/salts at
+         https://api.wordpress.org/secret-key/1.1/salt/ and replace
+         every `*_KEY`/`*_SALT` (invalidates existing sessions —
+         that's correct). Reset every admin user's password. Audit
+         `wp_users` for unfamiliar `administrator` accounts.
+      2. Delete the backup file via SSH/SFTP.
+      3. Block the patterns at the web layer (nginx
+         `location ~* /wp-config\.php(\.bak|\.swp|\.save|\.old|~)?$ { deny all; return 404; }`
+         and `wp-config\.(bak|swp|save|old|txt)$` rule).
+      4. Configure editors to write swap/backup files outside the
+         working dir (`set backupdir=/tmp` / `set directory=/tmp` in
+         `.vimrc`).
+    ai_prompt: |
+      Goal: add web-server blocks for wp-config backup patterns and
+      ensure editor configs on the host don't drop swap files next
+      to live config.
+
+      Evidence:
+        URL: {{.URL}}
+        Path: {{.Path}}
+
+      Required (operator already did):
+        Deleted the backup file from the server, rotated DB password
+        and all `*_KEY`/`*_SALT` values in `wp-config.php`, and
+        audited admin users. Don't generate or invent credentials
+        in code.
+
+      Verify the finding first:
+        Find the web-server config the project uses
+        (nginx/Apache/Caddy). If none is in the repo (managed host),
+        identify what knobs the host exposes. If you can't find any
+        web-server config to edit, stop and report.
+
+      Fix:
+        Add the wp-config backup deny rule to the existing
+        web-server config block. If the host config also accepts a
+        `.htaccess`, add `<FilesMatch "wp-config\.(php\..*|bak|swp|save|old|txt|~)$"> Require all denied`.
+
+      Verify the fix:
+        $ for ext in bak swp save old txt php.bak php.swp; do curl -o /dev/null -s -w "$ext %{http_code}\n" "https://{{.Host}}/wp-config.$ext"; done
+        Every path should return 404 or 403.

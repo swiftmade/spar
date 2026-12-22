@@ -1,0 +1,48 @@
+id: leak.google-api-key
+category: Exposure
+default_severity: medium
+states:
+  bad:
+    severity: high
+    title: "Google API key in your JavaScript has no HTTP-referrer restriction"
+    subtitle: "We called Google's Geocoding API with this key from a non-matching referer and it worked. Anyone can lift it from your bundle and use it from anywhere."
+    why: |
+      Google API key in:
+
+          {{.BundleURL}}
+
+      Google API keys are designed to ship in browsers — *as long as*
+      they're referrer-restricted. We tested by hitting the Geocoding
+      API with this key and `Referer: https://patchable-test.invalid/`:
+
+      - Referer-restricted keys → rejected ("API keys with referer
+        restrictions cannot be used with this API").
+      - IP-restricted keys → rejected.
+      - **Unrestricted keys → call succeeds.**
+
+      Result: `{{.VerifyResult}}` (method: `{{.VerifyMethod}}`).
+
+      Any site on the internet can lift this key and use it for whichever
+      APIs are authorized — geocoding, places, anything billable. Until
+      you set restrictions in Cloud Console, you're paying for that.
+
+      Matched value (redacted): `{{.Redacted}}`
+    fix: |
+      Five-minute fix in Cloud Console — no code change required.
+
+      1. Open https://console.cloud.google.com/apis/credentials, find
+         the key matching `{{.Redacted}}`.
+      2. Application restrictions → HTTP referrers. Add
+         `https://*.{{.Host}}/*` and `https://{{.Host}}/*` (plus
+         staging / preview / local-dev domains).
+      3. API restrictions → "Restrict key", pick only APIs the key
+         actually needs from the browser. Anything billable you don't
+         call from the browser (Translate, Vision, Vertex AI, Speech)
+         should not be in the list — use a separate server-only key.
+      4. Save. Audit Billing → Reports for unexpected usage on the
+         APIs this key can call; if anything looks beyond what your
+         users would generate, open a billing dispute.
+
+      Re-run the scan — the Geocoding probe should get back
+      "API keys with referer restrictions cannot be used with this
+      API" instead of success.

@@ -1,0 +1,93 @@
+id: transport.cors-misconfig
+category: Transport security
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "No dangerous CORS misconfiguration on {{.Host}}"
+    subtitle: "Bogus Origin probe didn't yield credentialed cross-origin access."
+    why: |
+      Sent `Origin: {{.ProbeOrigin}}` to `https://{{.Host}}/`:
+      `Access-Control-Allow-Origin: {{.AccessControlAllowOrigin}}`,
+      `Access-Control-Allow-Credentials: {{.AccessControlAllowCredentials}}`.
+      Combination is safe — either CORS isn't broadly opened, or
+      credentials aren't allowed cross-origin.
+  bad:
+    severity: critical
+    title: '{{if eq .Issue "wildcard-with-credentials"}}CORS wildcard + credentials on {{.Host}}{{else}}CORS reflects arbitrary origins with credentials on {{.Host}}{{end}}'
+    subtitle: "Any web page on the internet can read responses authenticated AS the user visiting it."
+    why: |
+      `Origin: {{.ProbeOrigin}}` (a clearly-not-yours domain) returned:
+      `Access-Control-Allow-Origin: {{.AccessControlAllowOrigin}}`,
+      `Access-Control-Allow-Credentials: {{.AccessControlAllowCredentials}}`.
+
+      {{if eq .Issue "wildcard-with-credentials"}}**Wildcard + credentials** — spec forbids this, browsers reject
+      it, but some non-browser clients (and older / stripped-down
+      embeds) don't enforce the rejection. The server-side behavior
+      is still wrong.{{else}}**Reflected origin** — server echoes whatever `Origin` it
+      receives and allows credentials. Browsers fully honor this:
+      JS on `attacker.example` can `fetch()` `https://{{.Host}}/...`
+      *with the victim's cookies attached* and read the response.{{end}}
+
+      Every endpoint behind same-origin authentication on `{{.Host}}`
+      is now reachable from anywhere on the internet. Account
+      details, API tokens, admin panels — anything that returned
+      JSON or HTML.
+
+      One of the highest-severity web-app misconfigurations. No
+      benign reason to combine credentials with a wildcard or
+      reflected origin.
+    fix: |
+      1. **Audit access logs for the past 14 days** (or CDN request
+         logs) for unusual `Origin` headers — anything outside your
+         own allowlist. Cross-origin reads from third-party domains
+         indicate attempted/successful abuse.
+      2. Replace the wildcard/reflect-all with an explicit allowlist
+         at the CORS-config layer:
+         - Express + `cors`: `cors({ origin: ['https://app.{{.Host}}'], credentials: true })`.
+           Never `origin: true` or `origin: '*'` with credentials.
+         - Django + django-cors-headers: `CORS_ALLOWED_ORIGINS = [...]`,
+           `CORS_ALLOW_ALL_ORIGINS = False`,
+           `CORS_ALLOW_CREDENTIALS = True`.
+         - Rails + rack-cors: explicit `origins '...'` list, never
+           `origins '*'` with `credentials: true`.
+         - Spring Boot: `addCorsMappings` with `.allowedOrigins(...)`,
+           never `.allowedOriginPatterns("*")` with credentials.
+         - nginx: don't use
+           `add_header Access-Control-Allow-Origin $http_origin` —
+           use a `map` block with an explicit list.
+    ai_prompt: |
+      Goal: replace the wildcard / reflect-all CORS config with an
+      explicit allowlist of origins.
+
+      Evidence:
+        Issue: {{.Issue}}
+        Probe Origin: {{.ProbeOrigin}}
+        ACAO: {{.AccessControlAllowOrigin}}
+        ACAC: {{.AccessControlAllowCredentials}}
+
+      Required (operator already did):
+        Audited logs for cross-origin abuse and addressed any
+        confirmed unauthorized reads. Don't generate or invent
+        access logs.
+
+      Verify the finding first:
+        Find the CORS config. Common locations: Express
+        `cors(...)` middleware setup, Django `settings.py`
+        (`CORS_*`), Rails `config/initializers/cors.rb`, Spring
+        `WebMvcConfigurer` bean, nginx site config with
+        `add_header Access-Control-Allow-Origin`. Determine the
+        legitimate set of origins from the project (frontend
+        host(s), admin host(s)). If you can't find the CORS config
+        or determine the legitimate origins, stop and report.
+
+      Fix:
+        Replace the wildcard / reflect-all config with the explicit
+        allowlist of legitimate origins. Keep `credentials: true`
+        if the app needs cookies/auth headers cross-origin.
+
+      Verify the fix:
+        $ curl -i -H 'Origin: https://attacker.example' https://{{.Host}}/ | grep -i access-control
+        `Access-Control-Allow-Origin` should NOT echo
+        `https://attacker.example`. With a legitimate origin in the
+        Origin header, only your allowed origins come back.

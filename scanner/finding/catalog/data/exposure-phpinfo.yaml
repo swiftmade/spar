@@ -1,0 +1,64 @@
+id: exposure.phpinfo
+category: Exposure
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "No phpinfo() page is publicly reachable"
+    subtitle: "Probed five common phpinfo file names; none returned a phpinfo dump."
+    why: |
+      `phpinfo()` outputs every PHP config var, loaded extension,
+      server environment, and the full request including cookies.
+      No business in production. Yours isn't reachable.
+  bad:
+    title: "A phpinfo() page is publicly accessible"
+    subtitle: "{{.URL}} returns a real phpinfo() dump."
+    why: |
+      `{{.URL}}` returned `phpinfo()` output — the full PHP runtime
+      config dump.
+
+      Leaks: all loaded extensions and the exact PHP version (combine
+      with public CVEs for a list of unpatched bugs); `$_SERVER` and
+      `$_ENV` (every env var the PHP-FPM worker has — DB credentials,
+      API keys, doc-root path, hostname, OS); `$_REQUEST` including
+      the caller's cookies; `php.ini` path and loaded extensions for
+      tailoring exploitation.
+    fix: |
+      1. **Assume every credential in PHP env is leaked.** Rotate DB
+         passwords, API keys, tokens accessible via `getenv()` /
+         `$_ENV` in this app. Audit each for unauthorized use in the
+         last 14 days.
+      2. Delete the file on the server. No production use of
+         `phpinfo()` exists.
+      3. Block at the web-server layer so a similar file can't come
+         back. nginx:
+         `location ~* /(phpinfo|info|php-info|test|_phpinfo)\.php$ { deny all; return 404; }`
+         Apache: `<FilesMatch "^(phpinfo|info|php-info|test|_phpinfo)\.php$"> Require all denied`.
+    ai_prompt: |
+      Goal: delete the phpinfo file (operator does this on the server)
+      and add a web-server block so similar files can't be reached
+      again.
+
+      Evidence:
+        URL: {{.URL}}
+
+      Required (operator already did):
+        Deleted the phpinfo file and rotated every credential the PHP
+        runtime had access to. Don't generate or invent credentials
+        in code.
+
+      Verify the finding first:
+        Grep the repo for `phpinfo(` and for files matching the
+        names `info.php`, `phpinfo.php`, `test.php`, `php-info.php`,
+        `_phpinfo.php`. If any are committed, remove them. Check the
+        web-server config for existing path blocks. If you can't find
+        the source, stop and report.
+
+      Fix:
+        Remove any phpinfo-style file from the repo. Add a deny rule
+        for `/(phpinfo|info|php-info|test|_phpinfo)\.php` to the
+        existing web-server config (nginx / Apache / etc.).
+
+      Verify the fix:
+        $ for p in info.php phpinfo.php test.php php-info.php _phpinfo.php; do curl -o /dev/null -s -w "$p %{http_code}\n" https://{{.Host}}/$p; done
+        Every path should return 404.

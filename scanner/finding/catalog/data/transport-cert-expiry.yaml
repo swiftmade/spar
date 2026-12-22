@@ -1,0 +1,62 @@
+id: transport.cert-expiry
+category: Transport security
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "TLS certificate is healthy"
+    subtitle: "Cert for {{.Host}} expires on {{.NotAfter}} ({{.DaysToExpiry}} days)."
+    why: |
+      Comfortable runway. Browsers warn at 30 days, hard-fail at 0 —
+      you're well clear of both.
+  warn:
+    severity: medium
+    title: "TLS certificate expires in {{.DaysToExpiry}} days"
+    subtitle: "{{.Host}}'s cert is valid until {{.NotAfter}}. Confirm auto-renew has fired recently."
+    why: |
+      Cert expires `{{.NotAfter}}` — `{{.DaysToExpiry}}` days out.
+      Subject: `{{.Subject}}`.
+
+      Renewal is routine operational hygiene. The window worth checking
+      is whether the automation (Let's Encrypt, cert-manager, ACM) has
+      actually completed a recent renewal — if not, this'll roll into
+      the critical bucket fast.
+    fix: |
+      1. Identify the renewal mechanism:
+         - Managed CDN / host (Cloudflare, Vercel, Netlify, ACM): the
+           platform handles it. Open its TLS panel, confirm auto-renew
+           is enabled and the next renewal lands before `{{.NotAfter}}`.
+         - certbot: `systemctl list-timers | grep certbot` or
+           `crontab -l | grep certbot` should show a recent or upcoming
+           run.
+         - cert-manager (Kubernetes): the Certificate resource is
+           `Ready=True` and not `Failed`.
+         - Manual / commercial CA: schedule the renewal now.
+      2. Re-scan after renewal — NotAfter should jump out 60+ days.
+  bad:
+    severity: critical
+    title: "TLS certificate expires in under 14 days"
+    subtitle: "{{.Host}}'s cert expires {{.NotAfter}} ({{.DaysToExpiry}} days). Browsers refuse to connect after that."
+    why: |
+      Cert on `{{.Host}}` expires `{{.NotAfter}}` — `{{.DaysToExpiry}}`
+      days from the scan. After that, every browser visiting shows a
+      full-page security warning. Subject: `{{.Subject}}`.
+
+      If this is automated renewal that hasn't fired, something is
+      wrong — investigate now.
+    fix: |
+      Renew today.
+
+      1. Trigger renewal manually:
+         - certbot: `sudo certbot renew --force-renewal` then restart
+           the web server.
+         - cert-manager: re-trigger via the platform's "renew now"
+           action or delete the Certificate to force re-issuance.
+         - ACM: request a new cert and update the listener.
+      2. Figure out why automation didn't run. Common causes:
+         rate-limited by the CA, the DNS/HTTP-01 challenge is failing
+         (usually a firewall rule), disk full where the cert is
+         stored. Fix the root cause.
+      3. Add monitoring at 30 and 7 days so this doesn't recur.
+      4. Re-scan. New cert should be 60–90 days out (Let's Encrypt) or
+         12+ months (commercial CA).

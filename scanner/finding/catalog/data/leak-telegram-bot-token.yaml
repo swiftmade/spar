@@ -1,0 +1,57 @@
+id: leak.telegram-bot-token
+category: Exposure
+default_severity: high
+states:
+  bad:
+    title: "Telegram bot token in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}} — anyone can impersonate the bot, read its chats, and replace its webhook."
+    why: |
+      Telegram bot token in:
+
+          {{.BundleURL}}
+
+      Full control of the bot: read every message in chats and groups
+      it's in, send messages as the bot (appears legitimate in user
+      DMs), change name/description/profile/commands, set or replace
+      the webhook URL (intercepting incoming messages).
+
+      Matched value (redacted): `{{.Redacted}}`
+      Context: `{{.Context}}`
+    fix: |
+      1. In Telegram, message `@BotFather` → `/revoke` → this bot.
+         A new token is issued; the old one stops working immediately.
+      2. Inspect recent bot activity (your message log / webhook
+         server logs / `/getWebhookInfo`) for unauthorized messages
+         or replaced webhooks.
+      3. Move Telegram calls to a backend route. The token reads from
+         `TELEGRAM_BOT_TOKEN` (server-only). If the project reads
+         updates, set a webhook to a backend endpoint instead of
+         long-polling from the browser.
+    ai_prompt: |
+      Goal: remove the leaked Telegram bot token from the client
+      bundle and move Telegram API calls to a backend route.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Revoked the bot token via @BotFather and stored the new token
+        in server-side secrets. Don't generate, invent, or place a
+        token in code.
+
+      Verify the finding first:
+        Grep for `api.telegram.org/bot` and patterns of the form
+        `<digits>:<35 chars>`. Check client-exposed env vars. If you
+        can't find the source, stop and report.
+
+      Fix:
+        Remove the token reference from client-bundle files. Add a
+        backend route that calls `api.telegram.org/bot<token>/...`
+        with the new token from server-only env; replace client-side
+        Telegram calls with fetches to that route. For update
+        ingestion, set a webhook to a backend endpoint.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E '[0-9]+:[A-Za-z0-9_-]{35}'
+        Should return nothing.

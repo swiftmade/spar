@@ -1,0 +1,67 @@
+id: leak.stripe-key
+category: Exposure
+default_severity: critical
+states:
+  bad:
+    title: "Stripe secret key in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}} — with this key, anyone can charge cards, issue refunds, and read customer data through your Stripe account."
+    why: |
+      Stripe **secret** key in:
+
+          {{.BundleURL}}
+
+      Stripe has two key types. Publishable (`pk_live_*`, `pk_test_*`) are
+      designed to ship in browsers — we don't flag those. What we found
+      starts with `sk_` or `rk_`, both server-only:
+
+      - `sk_live_*` / `sk_test_*` — full account access.
+      - `rk_live_*` / `rk_test_*` — restricted keys with a scope, still
+        server-only.
+
+      With any of these, an attacker hits the Stripe API as you: read
+      customers, create charges, refund, cancel subscriptions.
+
+      Matched value (redacted): `{{.Redacted}}`
+    fix: |
+      1. Revoke at https://dashboard.stripe.com/apikeys before this
+         change ships.
+      2. Generate a replacement; store in server-side secrets, never in
+         `VITE_*` / `NEXT_PUBLIC_*` / `PUBLIC_*` / `REACT_APP_*`.
+      3. Audit Stripe → Developers → Events for the last 14 days.
+      4. Move Stripe API calls (`stripe.charges.*`, `stripe.customers.*`,
+         etc.) to backend routes; the client keeps using Stripe.js with
+         the publishable key.
+      5. Treat git history as compromised — rotation is the only fix.
+    ai_prompt: |
+      Goal: remove the leaked Stripe secret key from the client bundle.
+      Proxy Stripe API calls through a backend route. The (rotated) key
+      lives server-side. Publishable keys (`pk_live_*`, `pk_test_*`)
+      stay in the client.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Revoked the old key at dashboard.stripe.com and stored a
+        replacement in server-side secrets. Don't generate, invent, or
+        place a key in code.
+
+      Verify the finding first:
+        Grep the repo for `sk_live_`, `sk_test_`, `rk_live_`, `rk_test_`
+        and for the first chars of {{.Redacted}}. Check client-exposed
+        env vars (`VITE_*`, `NEXT_PUBLIC_*`, `PUBLIC_*`, `REACT_APP_*`).
+        If you can't find the source, stop and report.
+
+      Fix:
+        Remove every secret-key reference from files that end up in the
+        client bundle. Add a backend route that calls the Stripe API,
+        reading `STRIPE_SECRET_KEY` from server-only env. Replace each
+        client-side `stripe.*` call with a fetch to that route, passing
+        only the user input — never the key. Remove the server-side
+        `stripe` SDK from client-only files (`@stripe/stripe-js` stays).
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E '(sk|rk)_(live|test)_'
+        Should return nothing. Stripe flows (Elements, Checkout) should
+        still work end-to-end via the publishable key + backend route.

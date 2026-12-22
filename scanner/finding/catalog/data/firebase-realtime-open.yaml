@@ -1,0 +1,82 @@
+id: firebase.realtime-open
+category: Stack hardening
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "Firebase Realtime DB is not open to anonymous reads"
+    subtitle: "`<rtdb-url>/.json` returned permission-denied (security rules are working)."
+    why: |
+      We extracted the Firebase Realtime Database URL from your
+      bundle ({{.URLChecked}} URL(s) found) and requested `/.json`
+      on each with no auth. Firebase responded `Permission denied`
+      — your rules gate reads on auth state.
+  bad:
+    severity: critical
+    title: "Firebase Realtime Database is publicly readable on {{.Host}}"
+    subtitle: "{{.URL}} returns the entire database to any caller. Security rules aren't gating reads."
+    why: |
+      `{{.URL}}` returned a successful JSON payload to an
+      unauthenticated request. Root rules are `{".read": true}` or
+      equivalent.
+
+      BodyPreview: `{{.BodyPreview}}`
+
+      Attacker now has the entire DB structure (every collection,
+      every document, every field — usually including users with
+      emails/names/legacy hashes). `read` and `write` rules are
+      configured independently, but the misconfig that opens reads
+      typically opens writes too (we don't probe writes per the
+      no-mutation policy — assume open and audit). The schema
+      itself is also a recon goldmine — field names like
+      `stripe_customer_id`, `internal_admin: true` reveal what
+      the app does.
+
+      The most famous Firebase misconfiguration. Treat as
+      compromise.
+    fix: |
+      1. **Treat as full breach.** If you store PII, follow your
+         jurisdiction's notification process. Rotate every secret
+         stored in the DB (apps sometimes stash API keys, OAuth
+         tokens). Audit `auth/` and your custom user collections
+         for unfamiliar entries. Check Firebase usage for
+         scraping-shaped read spikes.
+      2. Replace `database.rules.json` with deny-by-default:
+         root `.read`/`.write` both `false`; per-path overrides
+         only where you have explicit logic; match `auth.uid` for
+         owner-only data; use custom claims
+         (`auth.token.admin === true`) for roles; validate writes
+         with `.validate` rules.
+      3. `firebase deploy --only database`.
+    ai_prompt: |
+      Goal: replace the Firebase Realtime Database security rules
+      with a deny-by-default policy that requires auth and matches
+      `auth.uid` for owner-scoped reads.
+
+      Evidence:
+        URL: {{.URL}}
+
+      Required (operator already did):
+        Followed breach-notification process for any PII stored.
+        Rotated secrets that may have been stored in the DB. Audited
+        for unfamiliar entries. Don't generate or invent credentials
+        in code.
+
+      Verify the finding first:
+        Find `database.rules.json` (or `firebase.json` referencing
+        the rules path). Review what the current rules grant and
+        what the schema's top-level keys look like. If you can't
+        find the rules file, stop and report.
+
+      Fix:
+        Rewrite `database.rules.json` with root `.read: false` and
+        `.write: false`. Add per-path policies for each top-level
+        collection that genuinely needs to be readable — match
+        owner-only data against `auth.uid`, role-gated data against
+        `auth.token.<role>`, and gate publicly-readable subtrees
+        explicitly. Don't leave any `".read": true` at root.
+
+      Verify the fix:
+        $ curl -s {{.URL}}
+        Returns `{"error":"Permission denied"}`. Firebase Console
+        shows the updated rules.

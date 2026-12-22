@@ -1,0 +1,58 @@
+id: headers.x-content-type-options
+category: Security headers
+default_severity: low
+states:
+  good:
+    severity: info
+    title: "X-Content-Type-Options: nosniff is set"
+    subtitle: "Browsers won't second-guess your Content-Type headers on {{.Host}}."
+    why: |
+      `X-Content-Type-Options: nosniff` tells the browser to trust the
+      `Content-Type` header you send and not try to "sniff" the bytes to
+      decide what kind of file it is. Without this, a `.txt` file containing
+      JavaScript can be executed as JavaScript, an image with a script
+      payload can be rendered as a script, etc.
+
+      Header value: `{{.HeaderValue}}`
+  bad:
+    title: "Your site doesn't have X-Content-Type-Options: nosniff"
+    subtitle: "Browsers may execute files as JavaScript even when your server says they aren't."
+    why: |
+      When a browser receives a response without `X-Content-Type-Options:
+      nosniff`, it sometimes "sniffs" the body to guess what type of file it
+      is — overriding what your `Content-Type` header said.
+
+      This matters in a few specific scenarios:
+
+      - You serve user-uploaded files (avatars, attachments). A user uploads
+        a file with executable JS hidden inside an image. Without nosniff, a
+        browser visiting the file's URL may run it as a script.
+      - You have a `text/plain` debug endpoint that returns user-controlled
+        content. Without nosniff, an attacker can stuff JS into it and trick
+        users into loading it as a script.
+
+      Adding nosniff has essentially no downside on modern sites.
+    fix: |
+      `{{.Host}}` is missing `X-Content-Type-Options: nosniff`. Copy the agent
+      prompt below into Cursor or Claude Code.
+    ai_prompt: |
+      ## Observed stack
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}Find where this project sets response headers{{end}}
+
+      ## Goal
+      Add `X-Content-Type-Options: nosniff` on HTTPS responses for `{{.Host}}`.
+
+      ## 1. Autonomous (do first)
+      Add the header in the same layer as other security headers:
+      {{if .HasVercel}}  - `vercel.json` / Next `headers()`{{end}}
+      {{if .HasNetlify}}  - `_headers`{{end}}
+      {{if .HasCloudflare}}  - Worker / Transform Rule in repo{{end}}
+      {{if .HasNginx}}  - nginx config{{end}}
+      Use MCP/terminal to implement.
+
+      ## 2. Manual (human only)
+      {{if .HasCloudflare}}https://dash.cloudflare.com/ → **Rules** → **Transform Rules** → add `X-Content-Type-Options: nosniff`
+      {{end}}
+
+      ## 3. Verify
+        curl -sI https://{{.Host}}/ | grep -i x-content-type-options

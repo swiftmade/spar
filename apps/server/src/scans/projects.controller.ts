@@ -1,0 +1,162 @@
+import { ConflictException, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Patch, Post, Put, Query, Body } from '@nestjs/common';
+import { and, asc, eq, max, ne } from 'drizzle-orm';
+import { z } from 'zod';
+import { DB, type Db } from '../db/db.module.js';
+import { assetProjects, assets, domains, hosts, FINDING_STATUSES, projects, repositories, scanRuns } from '../db/schema.js';
+import { parseBody } from '../validation.js';
+import { IssuesService, UNASSIGNED } from './issues.service.js';
+
+const projectBody = z.object({ name: z.string().trim().min(1, 'Give the project a name').max(80) });
+const statusQuery = z.enum(FINDING_STATUSES).catch('open');
+const projectParam = z.union([z.literal(UNASSIGNED), z.coerce.number().int().positive()]);
+
+/** Projects: what teams care about, and the assets behind each. An asset can be in several projects, or none. */
+@Controller('api/projects')
+export class ProjectsController {
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    private readonly issues: IssuesService,
+  ) {}
+
+  /** Everything the dashboard needs: each project with its assets and open issues, plus unassigned assets. */
+  @Get()
+  list() {
+    const { total, perProject, perAsset } = this.issues.summary();
+    const repoByAsset = new Map(
+      this.db
+        .select({
+          assetId: repositories.assetId,
+          setupStatus: repositories.setupStatus,
+          setupPrUrl: repositories.setupPrUrl,
+          setupError: repositories.setupError,
+          active: repositories.active,
+        })
+        .from(repositories)
+        .all()
+        .map((r) => [r.assetId, r]),
+    );
+    const lastScan = new Map(
+      this.db
+        .select({ assetId: scanRuns.assetId, at: max(scanRuns.completedAt) })
+        .from(scanRuns)
+        .where(and(eq(scanRuns.status, 'ingested'), ne(scanRuns.event, 'pull_request')))
+        .groupBy(scanRuns.assetId)
+        .all()
+        .map((r) => [r.assetId, r.at]),
+    );
+    const domainByAsset = new Map(
+      this.db
+        .select({ assetId: domains.assetId, verifiedAt: domains.verifiedAt, lastCheckedAt: domains.lastCheckedAt, lastError: domains.lastError })
+        .from(domains)
+        .all()
+        .map((d) => [d.assetId, d]),
+    );
+    const hostByAsset = new Map(
+      this.db
+        .select({ assetId: hosts.assetId, lastReportAt: hosts.lastReportAt })
+        .from(hosts)
+        .all()
+        .map((h) => [h.assetId, h]),
+    );
+    const membership = Map.groupBy(this.db.select().from(assetProjects).all(), (m) => m.projectId);
+    const assetRows = this.db.select().from(assets).orderBy(asc(assets.name)).all().map((a) => ({
+      id: a.id,
+      type: a.type,
+      name: a.name,
+      openIssues: perAsset.get(a.id) ?? {},
+      lastScanAt: lastScan.get(a.id) ?? domainByAsset.get(a.id)?.lastCheckedAt ?? hostByAsset.get(a.id)?.lastReportAt ?? null,
+      repository: repoByAsset.get(a.id) ?? null,
+      domain: domainOf(domainByAsset.get(a.id)),
+      host: hostByAsset.has(a.id) ? hostState(hostByAsset.get(a.id)!.lastReportAt) : null,
+    }));
+    const byId = new Map(assetRows.map((a) => [a.id, a]));
+    const assigned = new Set([...membership.values()].flat().map((m) => m.assetId));
+    return {
+      total,
+      projects: this.db
+        .select()
+        .from(projects)
+        .orderBy(asc(projects.name))
+        .all()
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          openIssues: perProject.get(p.id) ?? {},
+          assets: (membership.get(p.id) ?? []).map((m) => byId.get(m.assetId)!).sort((a, b) => a.name.localeCompare(b.name)),
+        })),
+      unassigned: { openIssues: perProject.get(UNASSIGNED) ?? {}, assets: assetRows.filter((a) => !assigned.has(a.id)) },
+    };
+  }
+
+  @Post()
+  create(@Body() body: unknown) {
+    const { name } = parseBody(projectBody, body);
+    return this.unique(() => this.db.insert(projects).values({ name }).returning().get());
+  }
+
+  @Patch(':id')
+  rename(@Param('id') id: string, @Body() body: unknown) {
+    const { name } = parseBody(projectBody, body);
+    const row = this.unique(() => this.db.update(projects).set({ name }).where(eq(projects.id, Number(id))).returning().get());
+    if (!row) throw new NotFoundException();
+    return row;
+  }
+
+  /** Deletes the project. Its assets stay; any that are in no other project become unassigned. */
+  @Delete(':id')
+  @HttpCode(204)
+  remove(@Param('id') id: string) {
+    if (!this.db.delete(projects).where(eq(projects.id, Number(id))).run().changes) throw new NotFoundException();
+  }
+
+  @Put(':id/assets/:assetId')
+  @HttpCode(204)
+  addAsset(@Param('id') id: string, @Param('assetId') assetId: string) {
+    const project = this.db.select({ id: projects.id }).from(projects).where(eq(projects.id, Number(id))).get();
+    const asset = this.db.select({ id: assets.id }).from(assets).where(eq(assets.id, Number(assetId))).get();
+    if (!project || !asset) throw new NotFoundException();
+    this.db.insert(assetProjects).values({ projectId: project.id, assetId: asset.id }).onConflictDoNothing().run();
+  }
+
+  @Delete(':id/assets/:assetId')
+  @HttpCode(204)
+  removeAsset(@Param('id') id: string, @Param('assetId') assetId: string) {
+    this.db
+      .delete(assetProjects)
+      .where(and(eq(assetProjects.projectId, Number(id)), eq(assetProjects.assetId, Number(assetId))))
+      .run();
+  }
+
+  /** Issues across a project's assets (or across unassigned assets), with the attribution rule applied. */
+  @Get(':id/issues')
+  projectIssues(@Param('id') id: string, @Query('status') status: string | undefined) {
+    const parsed = projectParam.safeParse(id);
+    if (!parsed.success) throw new NotFoundException();
+    const project =
+      parsed.data === UNASSIGNED ? null : this.db.select({ id: projects.id, name: projects.name }).from(projects).where(eq(projects.id, parsed.data)).get();
+    if (parsed.data !== UNASSIGNED && !project) throw new NotFoundException();
+    return {
+      project: project ?? null,
+      issues: this.issues.list({ assets: this.issues.scopeOf(parsed.data) }, statusQuery.parse(status)),
+    };
+  }
+
+  private unique<T>(write: () => T): T {
+    try {
+      return write();
+    } catch (e) {
+      if (/UNIQUE constraint failed: projects.name/.test((e as Error).message)) throw new ConflictException('A project with that name exists already.');
+      throw e;
+    }
+  }
+}
+
+const domainOf = (d: { verifiedAt: Date | null; lastError: string | null } | undefined) =>
+  d ? { verified: !!d.verifiedAt, lastError: d.lastError } : null;
+
+/** The agent reports daily; two days without a report means it stopped, and its findings are going stale. */
+const STALE_MS = 2 * 24 * 60 * 60 * 1000;
+const hostState = (lastReportAt: Date | null) => ({
+  reporting: !!lastReportAt,
+  stale: !!lastReportAt && Date.now() - lastReportAt.getTime() > STALE_MS,
+});

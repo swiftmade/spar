@@ -1,0 +1,68 @@
+id: leak.aws-access-key
+category: Exposure
+default_severity: critical
+states:
+  bad:
+    title: "AWS access key in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}} — programmatic access to your AWS account at whatever scope IAM grants this key."
+    why: |
+      AWS access key ID in:
+
+          {{.BundleURL}}
+
+      AWS access keys grant programmatic API access scoped to the
+      attached IAM policy. An attacker with this can run up EC2 spend,
+      read S3 buckets, drop databases, or pivot — depending on what
+      IAM allows. Even a narrowly-scoped key in client-side code is a
+      misconfiguration: there's no legitimate reason for *any* AWS
+      access key to be in a browser bundle.
+
+      Matched value (redacted): `{{.Redacted}}`
+    fix: |
+      1. In IAM Console → Users → (this user) → Security credentials:
+         make the key Inactive, then delete. Do this before any code
+         ships.
+      2. Audit CloudTrail for the last 7 days filtered by
+         `userIdentity.accessKeyId = <this key>`. Anything you didn't
+         do is suspect.
+      3. Replace the client's "AWS direct call" pattern with the right
+         backend-mediated equivalent — pre-signed PUT/GET URLs for
+         S3, backend proxy for SQS/DynamoDB/SES, or a Cognito identity
+         pool for per-user scoped credentials.
+      4. Place the (rotated) credentials in your existing server-side
+         secret store; read as `AWS_ACCESS_KEY_ID` /
+         `AWS_SECRET_ACCESS_KEY` in backend code only.
+    ai_prompt: |
+      Goal: remove the AWS access key from the client bundle and switch
+      the client's direct-AWS pattern to a backend-mediated pattern
+      (pre-signed URLs for S3, backend proxy for everything else).
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Marked the IAM key Inactive and deleted it. Stored replacement
+        credentials in server-side secrets if needed. Don't generate,
+        invent, or place credentials in code.
+
+      Verify the finding first:
+        Grep the repo for `AKIA`, `ASIA`, `AGPA`, `AIDA`, `AROA`, and
+        for the first chars of {{.Redacted}}. Check
+        `VITE_AWS_*` / `NEXT_PUBLIC_AWS_*` / `PUBLIC_AWS_*` /
+        `REACT_APP_AWS_*` env vars and `@aws-sdk/*` imports in client
+        files. If you can't find the source, stop and report.
+
+      Fix:
+        Determine what the client was doing with AWS:
+        - S3 upload/download → pre-signed PUT/GET URL endpoint on the
+          backend; client fetches the URL then uploads/downloads.
+        - SQS/DynamoDB/SES/anything else → backend proxy.
+        - Per-user scoped access → consider Cognito identity pool.
+        Remove `@aws-sdk/*` and `aws-sdk` imports from client bundle
+        files. Keep credential reads server-side only.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E '(AKIA|ASIA|AGPA|AIDA|AROA)[A-Z0-9]{16}'
+        Should return nothing. Upload/download flows still work via
+        the new pre-signed URL endpoints.

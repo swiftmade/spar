@@ -1,0 +1,76 @@
+id: source-maps
+category: Exposure
+default_severity: medium
+states:
+  bad:
+    title: "Your production source maps are publicly downloadable"
+    subtitle: "{{.Count}} source map(s) reachable on {{.Host}} — they contain your unminified source code, file names, and comments."
+    why: |
+      A source map is the file your bundler generates to translate minified
+      JavaScript back into your original TypeScript / JSX / Vue / Svelte. It's
+      what lets browsers show readable stack traces in your developer tools.
+
+      When source maps ship to production and are publicly fetchable, anyone can
+      download them and reconstruct:
+
+      - Your original variable, function, and component names
+      - File paths and directory structure of your repo
+      - In-code comments — sometimes including TODOs that name vulnerabilities,
+        internal URLs, or API patterns you didn't mean to expose
+      - The full unminified source of every JavaScript file
+
+      None of this is a "vulnerability" on its own. It's a free gift to anyone
+      trying to understand your codebase well enough to attack it.
+
+      We found **{{.Count}}** source map(s) totalling {{.TotalBytes}} bytes:
+
+      {{range .Maps}}      - `{{.MapURL}}` ({{.SizeBytes}} bytes) — bundle: `{{.BundleURL}}`
+      {{end}}
+    fix: |
+      {{.Count}} production source map(s) are publicly downloadable on
+      `{{.Host}}`. Copy the agent prompt below into Cursor or Claude Code — it
+      will fix the build config (and CDN block if needed) for
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}your bundler/stack{{end}}.
+    ai_prompt: |
+      ## Observed stack
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}Identify bundler from package.json / config{{end}}
+
+      ## Goal
+      Source maps must not be publicly fetchable after deploy.
+
+      ## Evidence
+      - Count: {{.Count}} maps ({{.TotalBytes}} bytes total)
+      - First map: {{.FirstMapURL}}
+      {{range .Maps}}      - {{.MapURL}} (bundle: {{.BundleURL}})
+      {{end}}
+
+      ## 1. Autonomous (do first)
+      - Identify bundler (Vite, webpack, Next.js, CRA, esbuild, Bun) from repo.
+      - Prefer stopping public maps in the build:
+        Vite: `build.sourcemap: false` or `"hidden"` if Sentry uploads maps
+        webpack: `devtool: false` or `"hidden-source-map"`
+        Next.js: `productionBrowserSourceMaps: false`
+        CRA: `GENERATE_SOURCEMAP=false`
+      - If Sentry is used: upload maps in CI, then delete `*.map` from dist or
+        use hidden sourcemaps (no `sourceMappingURL` in bundle).
+      {{if .HasCloudflare}}  - Optional defense: block `*.map` in Worker/WAF if maps must exist briefly{{end}}
+      - Commit config changes and run a production build locally to confirm
+        maps are absent or unreferenced.
+
+      ## 2. Manual (human only)
+      {{if .HasCloudflare}}If build cannot be changed immediately:
+      1. https://dash.cloudflare.com/ → zone → **Security** → **WAF** → block `*.map`
+      {{end}}
+
+      ## 3. Verify
+        curl -sI {{.FirstMapURL}}
+      Expect 404 after redeploy.
+  good:
+    severity: info
+    title: "No source maps exposed"
+    subtitle: "We probed the JavaScript bundles on {{.Host}} for `.map` files and source-map directives — none were reachable."
+    why: |
+      Source maps stayed where they belong: not on the public internet. We checked
+      every JS bundle in the asset graph for a `//# sourceMappingURL=` directive
+      and probed each bundle URL with `.map` appended — all came back 404 or
+      blocked.

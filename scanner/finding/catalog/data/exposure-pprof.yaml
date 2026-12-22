@@ -1,0 +1,67 @@
+id: exposure.pprof
+category: Exposure
+default_severity: high
+states:
+  good:
+    severity: info
+    title: "No Go pprof endpoint is publicly reachable"
+    subtitle: "{{.URL}} didn't return a Go pprof index."
+    why: |
+      `net/http/pprof` exposes runtime profiling at `/debug/pprof/`.
+      Dev-only — leaks goroutine stacks (function names, file paths,
+      sometimes argument values), heap data, and the CPU-profile
+      endpoint is a DoS amplifier. Yours isn't reachable.
+  bad:
+    title: "Go pprof debug endpoint is publicly reachable"
+    subtitle: "{{.URL}} returns the Go pprof index."
+    why: |
+      `{{.URL}}` returned the default pprof index.
+
+      Leaks/enables: goroutine stacks
+      (`/debug/pprof/goroutine?debug=2`) — real-time code architecture
+      leak; heap and allocation profiles (live objects); mutex/block
+      profiles (concurrency patterns); CPU profile
+      (`/debug/pprof/profile?seconds=30`) as a 30-second DoS amplifier
+      (request repeatedly to pin CPU).
+
+      BodyPreview: `{{.BodyPreview}}`
+    fix: |
+      1. Remove the `_ "net/http/pprof"` (or
+         `import "net/http/pprof"`) import from the public listener
+         setup. The package registers handlers on
+         `http.DefaultServeMux` as a side effect of import.
+      2. If pprof is genuinely needed in prod, bind it to a
+         localhost-only listener on a separate port (reachable only
+         via SSH tunnel). The public listener should use its own
+         `http.ServeMux`, never `DefaultServeMux`.
+      3. Web-server defense in depth:
+         `location /debug/ { deny all; return 404; }`.
+    ai_prompt: |
+      Goal: remove the pprof import from the public listener or
+      bind pprof to a localhost-only listener. Add a web-server
+      block as defense in depth.
+
+      Evidence:
+        URL: {{.URL}}
+
+      Verify the finding first:
+        Grep the project for `"net/http/pprof"` (with or without the
+        `_` blank import). Find where the public HTTP listener is set
+        up — usually `main.go` or near `http.ListenAndServe`. Check
+        whether it uses `DefaultServeMux` (pprof handlers attach
+        there automatically). If you can't find the import or the
+        public listener, stop and report.
+
+      Fix:
+        Either delete the pprof import entirely, or — if pprof is
+        needed in prod — keep the import but ensure the public
+        listener uses a private `http.ServeMux`, and start a separate
+        listener bound to `127.0.0.1:6060` that re-registers
+        pprof handlers explicitly. Add the `/debug/` deny rule to the
+        web-server config.
+
+      Verify the fix:
+        $ curl -I {{.URL}}
+        Should return 404. From the server itself, `curl
+        http://127.0.0.1:6060/debug/pprof/` still works (if you went
+        the localhost-listener route).

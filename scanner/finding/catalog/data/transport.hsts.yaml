@@ -1,0 +1,65 @@
+id: transport.hsts
+category: Security headers
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "HSTS is configured on your site"
+    subtitle: "Browsers visiting {{.Host}} will refuse to fall back to plain HTTP."
+    why: |
+      We saw the `Strict-Transport-Security` header on your HTTPS responses.
+      This tells browsers to only ever connect to your site over HTTPS — even
+      if a user types `http://` or clicks an old HTTP link, the browser
+      upgrades the request before it leaves the device.
+
+      Header value we observed: `{{.HeaderValue}}`
+  bad:
+    title: "Your site isn't telling browsers to stick to HTTPS"
+    subtitle: "Browsers visiting {{.Host}} could be tricked into talking to a fake version of your site over plain HTTP."
+    why: |
+      HSTS is a one-line response header (`Strict-Transport-Security`) that tells the
+      browser: "from now on, only ever talk to me over HTTPS." Without it, the very
+      first request a user makes — typing your domain into the address bar — happens
+      over HTTP. That first request can be intercepted on coffee-shop Wi-Fi, hotel
+      networks, or any network in between. The attacker hands the user a fake
+      version of your site, and the user has no way to know.
+
+      Modern browsers will eventually trust your HTTPS certificate and stay on it,
+      but only after they've seen at least one good HTTPS response. HSTS makes the
+      first visit safe too.
+    fix: |
+      Browsers are not told to stay on HTTPS for `{{.Host}}`. Copy the agent
+      prompt below into Cursor or Claude Code — it will add HSTS using
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}your hosting/CDN
+      config{{end}}.
+    ai_prompt: |
+      ## Observed stack
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}Limited external signals — find where this project sets response headers{{end}}
+
+      ## Goal
+      Add `Strict-Transport-Security: max-age=15552000; includeSubDomains` to
+      HTTPS responses for `{{.Host}}` (omit `includeSubDomains` if any subdomain
+      is not HTTPS-ready).
+
+      ## 1. Autonomous (do first)
+      Find the highest layer this project already uses for security headers, then
+      add HSTS there (do not assume nginx unless detected):
+      {{if .HasVercel}}  - Vercel / Next: `vercel.json` `headers` or `next.config` `headers()`{{end}}
+      {{if .HasNetlify}}  - Netlify: `_headers` or `netlify.toml`{{end}}
+      {{if .HasCloudflare}}  - Cloudflare: `wrangler.toml` Worker or Transform Rule in repo{{end}}
+      {{if .HasRender}}  - Render: `render.yaml` or framework middleware{{end}}
+      {{if .HasNginx}}  - nginx config: `add_header Strict-Transport-Security ... always;`{{end}}
+      {{if .Framework}}  - Framework middleware (Express, Rails `force_ssl`, Django SECURE_HSTS_*, etc.){{end}}
+      Constraints:
+      - Do NOT add `preload` (requires https://hstspreload.org — separate step)
+      - Keep `max-age=15552000` (6 months) for this change
+      Implement via MCP/terminal in the repo.
+
+      ## 2. Manual (human only if no repo/CDN config path)
+      {{if .HasCloudflare}}1. Open https://dash.cloudflare.com/ → zone → **Rules** → **Transform Rules** → **Modify response header**
+      2. Add `Strict-Transport-Security: max-age=15552000; includeSubDomains`
+      {{end}}
+
+      ## 3. Verify
+        curl -sI https://{{.Host}}/ | grep -i strict-transport-security
+      Header must be present on the live response.

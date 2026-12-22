@@ -1,0 +1,87 @@
+id: dns.dmarc
+category: DNS
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "DMARC is set with an enforcing policy on {{.Host}}"
+    subtitle: "Mail failing SPF/DKIM is rejected or quarantined by receivers."
+    why: |
+      DMARC record on `_dmarc.{{.Host}}`:
+
+          {{.Record}}
+
+      Policy: `{{.Policy}}` — receivers reject or quarantine failing
+      mail. This is the level you want.
+  warn:
+    title: "DMARC on {{.Host}} is monitoring-only (`p=none`)"
+    subtitle: "Receivers see the record but won't reject spoofed mail. You're getting reports but no enforcement."
+    why: |
+      DMARC record:
+
+          {{.Record}}
+
+      Policy: `{{.Policy}}` — "tell me about failures but don't block."
+      A reasonable first step, but staying at `p=none` long-term means
+      no enforcement and spoofed mail still reaches inboxes.
+    fix: |
+      Ramp the policy up: `none → quarantine → reject`.
+
+      1. Confirm someone (or a parser like dmarc.postmarkapp.com /
+         dmarcian.com) is reading the `rua=` reports.
+      2. Verify every "pass" in recent reports is a sender you
+         recognize. Resolve unexpected fails (missing SPF/DKIM for a
+         legit sender, or actual spoofing).
+      3. When the report is clean, switch to `p=quarantine`
+         (mail to spam). Several weeks later, `p=reject` (drop).
+      4. `pct=25` lets you ramp the policy to a fraction of failing
+         mail at a time.
+  info:
+    severity: info
+    title: "No DMARC on {{.Host}} (no MX records — domain doesn't handle mail)"
+    subtitle: "{{.Reason}}. Less urgent without mail; parent-domain DMARC with `sp=reject` may already cover this subdomain."
+    why: |
+      No DMARC at `_dmarc.{{.Host}}` and no MX records. Risk model:
+
+      - You're not at risk of losing legitimate mail (none is supposed
+        to arrive).
+      - Spoofing-as-this-domain is still possible — receivers have no
+        policy to consult.
+
+      If the parent organizational domain publishes DMARC with
+      `sp=reject` or `sp=quarantine`, this subdomain inherits that
+      policy at major receivers (Gmail, Microsoft 365, Yahoo). In that
+      case this finding is purely informational.
+    fix: |
+      Optional. To explicitly close the domain to mail, publish the
+      "null MX + strict SPF + reject DMARC" trio at your DNS provider:
+
+          {{.Host}}.        IN MX  0 .
+          {{.Host}}.        IN TXT "v=spf1 -all"
+          _dmarc.{{.Host}}. IN TXT "v=DMARC1; p=reject; rua=mailto:dmarc@<your-address>"
+
+      Or skip if the parent domain's DMARC already covers subdomains.
+  bad:
+    title: "No DMARC on {{.Host}} — anyone can spoof your domain in email"
+    subtitle: "Without DMARC, even good SPF is bypassable. Receivers have no policy to enforce."
+    why: |
+      DMARC is the policy layer on top of SPF and DKIM — it tells
+      receivers what to do when mail fails authentication: reject,
+      quarantine, or monitor.
+
+      No `v=DMARC1` TXT record at `_dmarc.{{.Host}}`. Phishing campaigns
+      that spoof your domain to your customers land in inboxes.
+    fix: |
+      Add a TXT record at `_dmarc.{{.Host}}`. Start with monitoring-only
+      so legitimate mail you forgot to authorize doesn't get blocked:
+
+          v=DMARC1; p=none; rua=mailto:dmarc@{{.Host}}
+
+      Use a free aggregator (dmarc.postmarkapp.com, dmarcian.com) as
+      the `rua=` address if you don't want to parse reports yourself.
+
+      After 2–4 weeks of clean reports, ramp: `p=quarantine` → spam,
+      `p=reject` → dropped. Verify SPF is solid first; otherwise
+      legitimate mail gets caught.
+
+      Verify at https://mxtoolbox.com/SuperTool.aspx?action=dmarc%3a{{.Host}}.

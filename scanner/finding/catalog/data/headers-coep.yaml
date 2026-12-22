@@ -1,0 +1,40 @@
+id: headers.coep
+category: Security headers
+default_severity: low
+tags: [extra-hardening]
+states:
+  good:
+    severity: info
+    title: "Cross-Origin-Embedder-Policy is set on {{.Host}}"
+    subtitle: "Cross-origin resources must opt-in to be embeddable."
+    why: |
+      `Cross-Origin-Embedder-Policy: {{.HeaderValue}}` is set. Combined
+      with COOP this enables cross-origin isolation, giving access to
+      `SharedArrayBuffer`, high-resolution timers, and other privileged
+      browser features while keeping a tight defense boundary.
+  info:
+    severity: info
+    title: "No `Cross-Origin-Embedder-Policy` header on {{.Host}}"
+    subtitle: "Optional. Only needed if your page wants cross-origin isolation (SharedArrayBuffer, precise timers)."
+    why: |
+      COEP is the opt-in mechanism that requires every cross-origin
+      resource your page embeds (images, scripts, fonts, iframes, etc.)
+      to explicitly declare it allows being embedded by your origin.
+
+      Most sites don't need COEP. The browser features it unlocks
+      (`SharedArrayBuffer`, `performance.now()` precision, `Atomics.wait`)
+      are niche. We surface this only as informational — it's a deliberate
+      opt-in, not a default.
+    fix: |
+      Skip unless you need cross-origin isolation. If you do (multi-
+      threaded WebAssembly, video editing tools, anything using
+      SharedArrayBuffer):
+
+      ```
+      Cross-Origin-Opener-Policy: same-origin
+      Cross-Origin-Embedder-Policy: require-corp
+      ```
+
+      Every cross-origin asset must then carry a CORP/CORS header opting
+      into the embed — be ready to fix any third-party resources that
+      don't.

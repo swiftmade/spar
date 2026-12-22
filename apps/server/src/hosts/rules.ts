@@ -290,6 +290,15 @@ export function evaluate(r: AgentReport, eol: EolData): ScanResults {
       fix: 'Restart the service (systemctl restart …), or reboot.',
     });
   }
+  const lastReboot = r.maintenance?.lastReboot;
+  if (lastReboot?.problem) {
+    add('agent:updates', 'host:maintenance-reboot', 'medium', 'The maintenance reboot did not do its job', {
+      message: `On ${lastReboot.at}: ${lastReboot.problem}.`,
+      fix: lastReboot.rebooted
+        ? 'Check which kernel the boot loader starts by default (grub-set-default, or /etc/default/grub), then reboot.'
+        : 'If someone cancelled it on purpose, nothing to do; otherwise check the system log around that time.',
+    });
+  }
   if (r.host.rebootRequired) {
     const kernel = r.host.kernelLatest && r.host.kernelLatest !== r.host.kernelRunning;
     add('agent:updates', 'host:reboot', 'low', 'Installed updates wait for a reboot', {

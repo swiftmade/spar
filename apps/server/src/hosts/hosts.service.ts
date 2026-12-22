@@ -2,13 +2,19 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { DB, type Db } from '../db/db.module.js';
-import { assetProjects, assets, hosts } from '../db/schema.js';
+import { assetProjects, assets, hosts, type MaintenanceWindow } from '../db/schema.js';
+import { CONFIG, type Config } from '../config.js';
 import { FindingsStore } from '../scans/findings-store.js';
 import { AlertsService } from '../alerts/alerts.service.js';
 import { SerialQueue } from '../serial-queue.js';
 import { EolService } from './eol.service.js';
 import type { AgentReport } from './report-schema.js';
 import { evaluate, productsFor } from './rules.js';
+
+export interface AgentReply {
+  /** The window in the team's time zone; null when none is set. */
+  maintenance: (MaintenanceWindow & { timeZone: string }) | null;
+}
 
 export const hashKey = (key: string) => createHash('sha256').update(key).digest('hex');
 const newKey = () => `spar_agent_${randomBytes(32).toString('base64url')}`;
@@ -21,6 +27,7 @@ export class HostsService {
 
   constructor(
     @Inject(DB) private readonly db: Db,
+    @Inject(CONFIG) private readonly config: Config,
     private readonly store: FindingsStore,
     private readonly eol: EolService,
     private readonly alerts: AlertsService,
@@ -52,10 +59,12 @@ export class HostsService {
     return this.db.select({ id: hosts.assetId }).from(hosts).where(eq(hosts.keyHash, hashKey(key))).get()?.id ?? null;
   }
 
-  ingest(assetId: number, report: AgentReport): Promise<void> {
+  /** Applies a report; returns the maintenance window to send back, which the agent installs if it may. */
+  ingest(assetId: number, report: AgentReport): Promise<AgentReply> {
     let queue = this.queues.get(assetId);
     if (!queue) this.queues.set(assetId, (queue = new SerialQueue()));
     return queue.run(async () => {
+      const before = this.db.select({ facts: hosts.facts }).from(hosts).where(eq(hosts.assetId, assetId)).get();
       const eol = await this.eol.lookup(productsFor(report));
       const results = evaluate(report, eol);
       const at = new Date();
@@ -71,6 +80,23 @@ export class HostsService {
         })
         .where(eq(hosts.assetId, assetId))
         .run();
+      this.announceReboot(assetId, before?.facts as Partial<AgentReport> | null, report);
+      return { maintenance: this.windowFor(assetId) };
     });
+  }
+
+  /** The window as the agent gets it: in the team's time zone. */
+  windowFor(assetId: number): AgentReply['maintenance'] {
+    const w = this.db.select({ maintenance: hosts.maintenance }).from(hosts).where(eq(hosts.assetId, assetId)).get()?.maintenance;
+    return w ? { ...w, timeZone: this.config.timeZone } : null;
+  }
+
+  /** One line to the alert webhook per maintenance reboot that worked; failures become findings instead. */
+  private announceReboot(assetId: number, previous: Partial<AgentReport> | null, report: AgentReport) {
+    const last = report.maintenance?.lastReboot;
+    if (!last?.rebooted || !last.ok || previous?.maintenance?.lastReboot?.at === last.at) return;
+    const name = this.db.select({ name: assets.name }).from(assets).where(eq(assets.id, assetId)).get()?.name ?? report.host.hostname;
+    const kernel = last.expectedKernel && last.kernelBefore !== last.kernelAfter ? ` (kernel ${last.kernelBefore} → ${last.kernelAfter})` : '';
+    void this.alerts.notify(`${name} rebooted in its maintenance window to apply updates${kernel}.`);
   }
 }

@@ -64,6 +64,13 @@
       "when": 1797981181326,
       "tag": "0008_advisories_and_alerts",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797982503422,
+      "tag": "0009_maintenance_windows",
+      "breakpoints": true
     }
   ]
 }

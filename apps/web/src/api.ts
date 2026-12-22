@@ -112,11 +112,25 @@ export interface AssetPage {
     lastCheckedAt: string | null;
     lastError: string | null;
   } | null;
-  host: { lastReportAt: string | null; agentVersion: string | null; facts: HostFacts | null } | null;
+  host: {
+    lastReportAt: string | null;
+    agentVersion: string | null;
+    facts: HostFacts | null;
+    maintenance: MaintenanceWindow | null;
+    /** The team's time zone, which the window is in. */
+    timeZone: string;
+  } | null;
   lastRun: { id: number; status: string; note: string | null; htmlUrl: string; completedAt: string } | null;
   pullRequests: Array<{ number: number; url: string; newCount: number; fixedCount: number; updatedAt: string }>;
   intelError: string | null;
   issues: Issue[];
+}
+
+export interface MaintenanceWindow {
+  /** 0 = Sunday. */
+  days: number[];
+  start: string;
+  durationMinutes: number;
 }
 
 /** The latest report from a host's spar-agent (see spar-agent's internal/report). */
@@ -137,6 +151,13 @@ export interface HostFacts {
   updates: { manager: string; pending: number; security: number } | null;
   packages: { scanner: string; version: string; vulnerable: number } | null;
   sites: Array<{ server: string; names: string[] }>;
+  /** Absent from agents before v0.2.0, which cannot reboot. */
+  maintenance?: {
+    allowed: boolean;
+    windowInstalled: boolean;
+    held: boolean;
+    lastReboot?: { at: string; kernelBefore: string; kernelAfter: string; rebooted: boolean; ok: boolean; problem?: string };
+  } | null;
   errors: Record<string, string>;
 }
 
@@ -215,6 +236,8 @@ export const api = {
   addHost: (name: string, projectId?: number) => call<{ id: number; key: string; server: string }>('POST', '/api/hosts', { name, projectId }),
   rotateHostKey: (assetId: number) => call<{ key: string; server: string }>('POST', `/api/hosts/${assetId}/key`),
   removeHost: (assetId: number) => call('DELETE', `/api/hosts/${assetId}`),
+  setMaintenance: (assetId: number, window: MaintenanceWindow) => call('PUT', `/api/hosts/${assetId}/maintenance`, window),
+  clearMaintenance: (assetId: number) => call('DELETE', `/api/hosts/${assetId}/maintenance`),
 
   github: () => call<GitHubStatus>('GET', '/api/github'),
   manifest: (org?: string) =>

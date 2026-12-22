@@ -27,6 +27,7 @@ describe('hosts', () => {
   let agent: ReturnType<typeof request.agent>;
   let eolServer: Server;
   let eolDown = false;
+  const notices: string[] = [];
   let id: number;
   let key: string;
 
@@ -51,7 +52,13 @@ describe('hosts', () => {
   };
 
   beforeAll(async () => {
-    eolServer = createServer((req, res) => {
+    eolServer = createServer(async (req, res) => {
+      if (req.url === '/hook') {
+        let raw = '';
+        for await (const c of req) raw += c;
+        notices.push(JSON.parse(raw).text);
+        return void res.writeHead(200).end('ok');
+      }
       const product = /\/products\/([^/]+)$/.exec(req.url ?? '')?.[1] ?? '';
       if (eolDown || !EOL[product]) return void res.writeHead(eolDown ? 500 : 404).end();
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ result: { releases: EOL[product] } }));
@@ -92,7 +99,7 @@ describe('hosts', () => {
     expect(added.server).toBe('https://spar.example.com');
     const page = (await agent.get(`/api/assets/${id}`).expect(200)).body;
     expect(page.asset).toMatchObject({ type: 'host', name: 'web-1', projects: [{ name: 'Shop' }] });
-    expect(page.host).toEqual({ lastReportAt: null, agentVersion: null, facts: null });
+    expect(page.host).toEqual({ lastReportAt: null, agentVersion: null, facts: null, maintenance: null, timeZone: 'UTC' });
     expect(JSON.stringify(page)).not.toContain(key);
   });
 
@@ -184,6 +191,52 @@ describe('hosts', () => {
     const open = await issues();
     expect(open).toContain('high Ubuntu 20.04.6 LTS no longer gets security updates'); // EOL data missing: unchanged
     expect(open).toContain('medium glibc 2.31-0ubuntu9.17: glibc: static setuid binary dlopen may incorrectly search LD_LIBRARY_PATH'); // trivy missing
+  });
+
+  it('sends the maintenance window back with each report, once one is set', async () => {
+    expect((await report(key, first).expect(202)).body).toEqual({ maintenance: null });
+    await agent.put(`/api/hosts/${id}/maintenance`).send({ days: [2], start: '3:00', durationMinutes: 120 }).expect(400);
+    await agent.put(`/api/hosts/${id}/maintenance`).send({ days: [4, 2, 2], start: '03:00', durationMinutes: 10 }).expect(400);
+    await agent.put(`/api/hosts/${id}/maintenance`).send({ days: [4, 2, 2], start: '03:00', durationMinutes: 120 }).expect(200);
+    const reply = (await report(key, first).expect(202)).body;
+    expect(reply).toEqual({ maintenance: { days: [2, 4], start: '03:00', durationMinutes: 120, timeZone: 'UTC' } });
+    expect((await agent.get(`/api/assets/${id}`)).body.host.maintenance).toEqual({ days: [2, 4], start: '03:00', durationMinutes: 120 });
+    // What the agent asks right before rebooting: turning the window off shows at once.
+    const ask = (k: string) => request(app.getHttpServer()).get('/api/agent/maintenance').set('authorization', `Bearer ${k}`);
+    expect((await ask(key).expect(200)).body.maintenance).toMatchObject({ days: [2, 4] });
+    await ask('spar_agent_' + 'x'.repeat(43)).expect(401);
+    await agent.delete(`/api/hosts/${id}/maintenance`).send({}).expect(200);
+    expect((await ask(key).expect(200)).body).toEqual({ maintenance: null });
+    await agent.put(`/api/hosts/${id}/maintenance`).send({ days: [2, 4], start: '03:00', durationMinutes: 120 }).expect(200);
+  });
+
+  it('posts once when a maintenance reboot worked, and makes an issue when it did not', async () => {
+    await agent.put('/api/settings/alert-webhook').send({ url: `http://127.0.0.1:${(eolServer.address() as { port: number }).port}/hook` }).expect(200);
+    notices.length = 0;
+    const rebooted = (ok: boolean) => ({
+      ...first,
+      maintenance: {
+        allowed: true,
+        windowInstalled: true,
+        held: false,
+        lastReboot: {
+          at: '2026-12-22T03:41:00Z',
+          kernelBefore: '5.15.0-91-generic',
+          expectedKernel: '5.15.0-101-generic',
+          kernelAfter: ok ? '5.15.0-101-generic' : '5.15.0-91-generic',
+          rebooted: true,
+          ok,
+          ...(ok ? {} : { problem: 'rebooted, but the kernel is 5.15.0-91-generic, not the installed 5.15.0-101-generic: check the boot loader’s default' }),
+        },
+      },
+    });
+    await report(key, rebooted(true)).expect(202);
+    await report(key, rebooted(true)).expect(202); // the same reboot, reported again
+    await new Promise((r) => setTimeout(r, 50));
+    expect(notices).toEqual(['web-1 rebooted in its maintenance window to apply updates (kernel 5.15.0-91-generic → 5.15.0-101-generic).']);
+    await report(key, rebooted(false)).expect(202);
+    expect(await issues()).toContain('medium The maintenance reboot did not do its job');
+    expect(notices).toHaveLength(1);
   });
 
   it('stops accepting the old key once it is replaced, and forgets a removed host', async () => {

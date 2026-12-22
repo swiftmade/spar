@@ -162,6 +162,13 @@ export class AlertsService {
     return [head, ...shown].join('\n');
   }
 
+  /** A one-off message (a maintenance reboot), if a webhook is set. Failures are logged, not retried. */
+  async notify(text: string): Promise<void> {
+    const url = this.settings.alertWebhook();
+    if (!url) return;
+    await this.post(url, text).catch((e: Error) => this.log.warn(`Sending a notice failed: ${e.message}`));
+  }
+
   /** Sends a message to the webhook: Slack's format, which Mattermost and Rocket.Chat accept too. */
   async post(url: string, text: string): Promise<void> {
     const res = await fetch(url, {

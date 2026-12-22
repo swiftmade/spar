@@ -94,6 +94,25 @@ export const agentReportSchema = z.object({
     z.object({ server: str(20), names: z.array(str(255)).max(500), listen: z.array(str(200)).max(50), root: str(1000).optional(), upstream: str(1000).optional() }),
     1000,
   ),
+  maintenance: z
+    .object({
+      allowed: z.boolean(),
+      windowInstalled: z.boolean(),
+      held: z.boolean(),
+      lastReboot: z
+        .object({
+          at: z.iso.datetime({ offset: true }),
+          kernelBefore: str(200),
+          expectedKernel: str(200).optional(),
+          kernelAfter: str(200),
+          rebooted: z.boolean(),
+          ok: z.boolean(),
+          problem: str(500).optional(),
+        })
+        .optional(),
+    })
+    .nullish()
+    .transform((v) => v ?? null),
   errors: z.record(str(50), str(2000)).nullish().transform((v) => v ?? {}),
 });
 

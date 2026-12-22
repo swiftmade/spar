@@ -143,7 +143,20 @@ export const hosts = sqliteTable('hosts', {
   lastReportAt: integer('last_report_at', { mode: 'timestamp' }),
   agentVersion: text('agent_version'),
   facts: text('facts', { mode: 'json' }).$type<Record<string, unknown>>(),
+  /**
+   * When the agent may reboot this host for a pending kernel update, in the team's time zone. It only acts
+   * if the host's own config allows reboots too (spar-agent's allowReboot).
+   */
+  maintenance: text('maintenance', { mode: 'json' }).$type<MaintenanceWindow>(),
 });
+
+export interface MaintenanceWindow {
+  /** Weekdays, 0 = Sunday. */
+  days: number[];
+  /** "03:00", local to SPAR_TIMEZONE. */
+  start: string;
+  durationMinutes: number;
+}
 
 export const repositories = sqliteTable('repositories', {
   id: integer('id').primaryKey(),

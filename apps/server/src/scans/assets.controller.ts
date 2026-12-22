@@ -82,7 +82,7 @@ export class AssetsController {
       : [];
     const domain = this.db.select().from(domains).where(eq(domains.assetId, id)).get();
     const host = this.db
-      .select({ lastReportAt: hosts.lastReportAt, agentVersion: hosts.agentVersion, facts: hosts.facts })
+      .select({ lastReportAt: hosts.lastReportAt, agentVersion: hosts.agentVersion, facts: hosts.facts, maintenance: hosts.maintenance })
       .from(hosts)
       .where(eq(hosts.assetId, id))
       .get();
@@ -98,7 +98,7 @@ export class AssetsController {
             lastError: domain.lastError,
           }
         : null,
-      host: host ?? null,
+      host: host ? { ...host, timeZone: this.config.timeZone } : null,
       lastRun,
       pullRequests,
       intelError: this.intel.lastError,

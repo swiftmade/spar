@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from 'react';
-import { api, type AssetPage, type HostFacts } from './api';
+import { api, type AssetPage, type HostFacts, type MaintenanceWindow } from './api';
 import { useAction } from './queries';
 import { ago } from './ui';
 
@@ -208,6 +208,107 @@ export function HostFactsPanel({ facts }: { facts: HostFacts }) {
           </ul>
         </div>
       )}
+    </section>
+  );
+}
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const describeWindow = (w: MaintenanceWindow, tz: string) =>
+  `${[1, 2, 3, 4, 5, 6, 0].filter((d) => w.days.includes(d)).map((d) => DAYS[d]).join(', ')} from ${w.start} for ${w.durationMinutes / 60} h (${tz})`;
+
+/**
+ * When spar-agent may reboot the server for a pending kernel update. Both sides must agree: this window, and
+ * the server's own config (installed with SPAR_ALLOW_REBOOT=1), so spar alone can never reboot a server.
+ */
+export function RebootWindow({ assetId, host }: { assetId: number; host: NonNullable<AssetPage['host']> }) {
+  const current = host.maintenance;
+  const [editing, setEditing] = useState(false);
+  const [days, setDays] = useState<number[]>(current?.days ?? [2]);
+  const [start, setStart] = useState(current?.start ?? '03:00');
+  const [hours, setHours] = useState(current ? current.durationMinutes / 60 : 2);
+  const save = useAction(() => api.setMaintenance(assetId, { days, start, durationMinutes: Math.round(hours * 60) }));
+  const clear = useAction(() => api.clearMaintenance(assetId));
+  const m = host.facts?.maintenance;
+  const last = m?.lastReboot;
+  const agentState = !host.facts
+    ? null
+    : m === undefined || m === null
+      ? 'This server’s agent is older than v0.2.0 and cannot reboot: reinstall it to update.'
+      : !m.allowed
+        ? 'The server does not allow reboots yet. Reinstall the agent with SPAR_ALLOW_REBOOT=1 to let it: both this window and the server have to agree.'
+        : m.held
+          ? 'Reboots are held on the server (/etc/spar-agent/no-reboot exists).'
+          : current && !m.windowInstalled
+            ? 'The server picks up this window with its next report (within a day).'
+            : null;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    save.mutate(undefined, { onSuccess: () => setEditing(false) });
+  };
+  return (
+    <section className="panel reboot-window rise">
+      <div className="section-head">
+        <div>
+          <p className="eyebrow">Reboot window</p>
+          <h3 className="card-title">{current ? describeWindow(current, host.timeZone) : 'Off'}</h3>
+        </div>
+        {!editing && (
+          <span className="title-actions">
+            <button className="ghost small" onClick={() => setEditing(true)}>
+              {current ? 'Change' : 'Set a window'}
+            </button>
+            {current && (
+              <button className="ghost small" disabled={clear.isPending} onClick={() => clear.mutate()}>
+                Turn off
+              </button>
+            )}
+          </span>
+        )}
+      </div>
+      <p className="muted small">
+        Security updates install kernel fixes that only apply after a reboot. In this window spar-agent reboots the server, only if a reboot
+        is pending, at most once per window, never within an hour of the last boot. Servers sharing a window take turns over its first half.
+      </p>
+      {editing && (
+        <form className="window-form" onSubmit={submit}>
+          <div className="day-picks">
+            {[1, 2, 3, 4, 5, 6, 0].map((d) => (
+              <label key={d} className={`day ${days.includes(d) ? 'on' : ''}`}>
+                <input type="checkbox" checked={days.includes(d)} onChange={() => setDays(days.includes(d) ? days.filter((x) => x !== d) : [...days, d])} />
+                {DAYS[d]}
+              </label>
+            ))}
+          </div>
+          <label>
+            From <input type="time" value={start} onChange={(e) => setStart(e.target.value)} required />
+          </label>
+          <label>
+            for
+            <select value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+              {[0.5, 1, 2, 3, 4, 6].map((h) => (
+                <option key={h} value={h}>
+                  {h < 1 ? '30 min' : `${h} h`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="muted small">{host.timeZone}</span>
+          <button className="primary" disabled={save.isPending || days.length === 0}>
+            Save
+          </button>
+          <button type="button" className="ghost" onClick={() => setEditing(false)}>
+            Cancel
+          </button>
+        </form>
+      )}
+      {agentState && <p className={`notice ${m && !m.allowed ? '' : 'warn'} small`}>{agentState}</p>}
+      {last && (
+        <p className={`small ${last.problem ? 'warn-text' : 'muted'}`}>
+          Last reboot by spar-agent {ago(last.at)}
+          {last.problem ? `: ${last.problem}` : last.kernelBefore !== last.kernelAfter ? `: kernel ${last.kernelBefore} → ${last.kernelAfter}` : ''}
+        </p>
+      )}
+      {(save.error ?? clear.error) && <p className="notice bad small">{(save.error ?? clear.error)!.message}</p>}
     </section>
   );
 }

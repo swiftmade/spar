@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { type CSSProperties, useEffect, useState } from 'react';
 import { api, type AssetPage as Page, type FindingStatus, type SeverityCounts } from './api';
 import { DomainState, VerifyDomain } from './Domains';
-import { HostFactsPanel, HostState, InstallAgent } from './Hosts';
+import { HostFactsPanel, HostState, InstallAgent, RebootWindow } from './Hosts';
 import { useAction, useAsset, useProjects } from './queries';
 import { ago, AssetIcon, ASSET_LABEL, IssueList, SeverityMeter } from './ui';
 
@@ -139,6 +139,7 @@ export function AssetPage({ assetId }: { assetId: number }) {
       )}
 
       {host?.facts && <HostFactsPanel facts={host.facts} />}
+      {host?.lastReportAt && <RebootWindow assetId={asset.id} host={host} />}
 
       {!waiting && (
         <IssueList issues={page.issues} status={status} onStatus={setStatus} emptyOpen={lastScanAt ? 'Nothing open. Nicely done.' : 'No issues yet.'} />

@@ -13,6 +13,9 @@ import { GitHubController } from './github/github.controller.js';
 import { SyncService } from './github/sync.service.js';
 import { ReviewService } from './reviews/review.service.js';
 import { AssetsController } from './scans/assets.controller.js';
+import { FreshnessService } from './advisories/freshness.service.js';
+import { OsvService } from './advisories/osv.service.js';
+import { AlertsService } from './alerts/alerts.service.js';
 import { DomainsController } from './domains/domains.controller.js';
 import { EolService } from './hosts/eol.service.js';
 import { AgentController, HostsController } from './hosts/hosts.controller.js';
@@ -58,6 +61,9 @@ export class AppModule {
         FindingsStore,
         DomainsService,
         HostsService,
+        OsvService,
+        AlertsService,
+        FreshnessService,
         EolService,
         { provide: APP_GUARD, useClass: SessionGuard },
       ],

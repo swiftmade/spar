@@ -124,6 +124,8 @@ describe('M2: scans in CI, collected by spar', () => {
         GITHUB_API_URL: gh.url,
         SPAR_KEV_URL: `${gh.url}/intel/kev.json`,
         SPAR_EPSS_URL: `${gh.url}/intel/epss`,
+        SPAR_OSV_URL: `${gh.url}/osv`,
+        SPAR_EOL_URL: `${gh.url}/eol`,
         SPAR_WEB_DIST: '/nonexistent',
       }),
       secureCookies: false,
@@ -541,6 +543,58 @@ describe('M2: scans in CI, collected by spar', () => {
       const { pullRequests } = await findingsOf(201);
       expect(pullRequests.map((p: { number: number }) => p.number).sort((a: number, b: number) => a - b)).toEqual([7, 9, 10, 11]);
       expect(pullRequests.find((p: { number: number }) => p.number === 7)).toMatchObject({ newCount: 0, fixedCount: 1 });
+    });
+  });
+
+  describe('dependencies matched against OSV', () => {
+    // trivy as of the scan: it knows lodash's CVE but not yet minimist's newer one, and lists every package.
+    const withPackages = () => ({
+      trivy: {
+        Results: [
+          {
+            Target: 'package-lock.json',
+            Type: 'npm',
+            Packages: [
+              { Name: 'lodash', Version: '4.17.20', Relationship: 'direct' },
+              { Name: 'minimist', Version: '1.2.0', Relationship: 'indirect' },
+            ],
+            Vulnerabilities: [{ VulnerabilityID: 'CVE-2021-23337', PkgName: 'lodash', InstalledVersion: '4.17.20', FixedVersion: '4.17.21', Severity: 'HIGH', Title: 'lodash issue' }],
+          },
+        ],
+      },
+      opengrep: opengrep([]),
+      gitleaks: [],
+    });
+
+    beforeAll(() => {
+      const vuln = (id: string, alias: string, name: string, fixed: string, severity: string) => ({
+        id,
+        modified: '2026-01-01T00:00:00Z',
+        aliases: [alias],
+        summary: `${name} advisory`,
+        database_specific: { severity },
+        affected: [{ package: { ecosystem: 'npm', name }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed }] }] }],
+      });
+      gh.osvVulns = {
+        'GHSA-35jh-r3h4-6jhm': vuln('GHSA-35jh-r3h4-6jhm', 'CVE-2021-23337', 'lodash', '4.17.21', 'HIGH'),
+        'GHSA-vh95-rmgr-6w4m': vuln('GHSA-vh95-rmgr-6w4m', 'CVE-2020-7598', 'minimist', '1.2.2', 'MODERATE'),
+      };
+      gh.osvAffects = { 'npm|lodash|4.17.20': ['GHSA-35jh-r3h4-6jhm'], 'npm|minimist|1.2.0': ['GHSA-vh95-rmgr-6w4m'] };
+    });
+
+    it('finds what trivy did not know yet, and keeps trivy’s fingerprints for what it did', async () => {
+      addRun('api', { artifact: artifact(withPackages()) });
+      await scans.collect(201);
+      const { findings } = await findingsOf(201);
+      const byRule = Object.fromEntries(findings.map((f: { ruleId: string; tool: string }) => [f.ruleId, f.tool]));
+      expect(byRule).toMatchObject({ 'CVE-2021-23337': 'osv', 'CVE-2020-7598': 'osv' });
+    });
+
+    it('reviews a PR with the same packages as adding nothing, though trivy alone would differ', async () => {
+      addRun('api', { event: 'pull_request', head_branch: 'deps', pull_requests: [{ number: 21 }], artifact: artifact(withPackages()) });
+      await scans.collect(201);
+      const comments = gh.comments.filter((c) => c.issue === 21);
+      expect(comments).toEqual([]); // nothing new, nothing fixed: no comment
     });
   });
 

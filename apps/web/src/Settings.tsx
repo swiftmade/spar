@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { type CSSProperties, type FormEvent, useState } from 'react';
 import { api, type GitHubStatus, type Repo } from './api';
-import { keys, refreshSoon, useAction, useClaudeKey, useGitHub } from './queries';
+import { keys, refreshSoon, useAction, useGitHub, useSettings } from './queries';
 import { AssetIcon } from './ui';
 
 /** Connections and keys: the GitHub App and each repository's setup, and the Claude API key. */
@@ -20,6 +20,7 @@ export function Settings() {
       </header>
       {github.error && <p className="notice bad">{github.error.message}</p>}
       {!github.data ? <div className="skeleton" /> : github.data.app ? <GitHub github={github.data} /> : <NoGitHub />}
+      <Alerts />
       <ClaudeKey />
     </>
   );
@@ -178,12 +179,62 @@ function RepoSetup({ repo, index }: { repo: Repo; index: number }) {
   );
 }
 
+/**
+ * Where spar posts news: only new critical issues, and issues CISA lists as exploited in the wild. Asset
+ * baselines and issues that were there before never post.
+ */
+function Alerts() {
+  const settings = useSettings();
+  const [url, setUrl] = useState('');
+  const save = useAction(() => api.setAlertWebhook(url), 'settings');
+  const test = useAction(api.testAlertWebhook, 'settings');
+  const remove = useAction(api.removeAlertWebhook, 'settings');
+  const status = settings.data?.alerts;
+  const error = save.error ?? test.error ?? remove.error;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    save.mutate(undefined, { onSuccess: () => setUrl('') });
+  };
+  return (
+    <section className="panel rise">
+      <p className="eyebrow">Alerts</p>
+      <h3 className="card-title">{status?.configured ? `Posting to ${status.host}` : 'Not set up'}</h3>
+      <p className="muted small">
+        spar posts when something new needs attention: a new critical issue, or a vulnerability CISA lists as exploited in the wild. Not
+        what a first scan finds, not what was already there, not ignored issues, and each at most once. One message per scan, and one
+        for the daily check against new advisories.
+      </p>
+      {status?.configured ? (
+        <div className="key-row">
+          <button className="ghost small" disabled={test.isPending} onClick={() => test.mutate()}>
+            {test.isSuccess ? 'Sent' : 'Send a test'}
+          </button>
+          <button className="ghost small" disabled={remove.isPending} onClick={() => remove.mutate()}>
+            Remove
+          </button>
+        </div>
+      ) : (
+        <form className="inline" onSubmit={submit}>
+          <input type="url" placeholder="https://hooks.slack.com/services/…" required value={url} onChange={(e) => setUrl(e.target.value)} />
+          <button className="primary" disabled={save.isPending}>
+            {save.isPending ? 'Testing…' : 'Save'}
+          </button>
+        </form>
+      )}
+      <p className="muted small">A Slack incoming webhook; Mattermost and Rocket.Chat accept the same. spar sends a test message before saving it.</p>
+      {status?.lastError && <p className="notice warn small">The last alert could not be sent: {status.lastError}. spar retries for a day.</p>}
+      {error && <p className="notice bad">{error.message}</p>}
+    </section>
+  );
+}
+
 function ClaudeKey() {
-  const status = useClaudeKey();
+  const settings = useSettings();
+  const saved = settings.data?.claudeKey;
   const [key, setKey] = useState('');
   const save = useAction(() => api.setClaudeKey(key), 'settings');
   const remove = useAction(api.removeClaudeKey, 'settings');
-  const error = status.error ?? save.error ?? remove.error;
+  const error = settings.error ?? save.error ?? remove.error;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     save.mutate(undefined, { onSuccess: () => setKey('') });
@@ -191,11 +242,11 @@ function ClaudeKey() {
   return (
     <section className="panel rise">
       <p className="eyebrow">Claude API key</p>
-      <h3 className="card-title">{status.data?.configured ? 'Ready for fixes' : 'Not set yet'}</h3>
+      <h3 className="card-title">{saved?.configured ? 'Ready for fixes' : 'Not set yet'}</h3>
       <p className="muted small">Used to write fixes for issues. Stored encrypted on this server, and only ever shown as its last four characters.</p>
-      {status.data?.configured ? (
+      {saved?.configured ? (
         <div className="key-row">
-          <code className="key">sk-ant-••••{status.data.last4}</code>
+          <code className="key">sk-ant-••••{saved.last4}</code>
           <button className="ghost small" disabled={remove.isPending} onClick={() => remove.mutate()}>
             Remove
           </button>

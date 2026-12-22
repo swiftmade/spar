@@ -33,7 +33,20 @@ export interface ScanResults {
   completed: string[];
   failed: string[];
   findings: NormalizedFinding[];
+  /** Every package trivy found (spar-action ≥ 1.2 sends them), for matching against new advisories later. */
+  inventory?: InventoryPackage[];
 }
+
+export interface InventoryPackage {
+  /** trivy's package type (npm, pip, gomod…) and the lockfile or manifest it is in. */
+  type: string;
+  target: string;
+  name: string;
+  version: string;
+  direct: boolean;
+}
+
+const MAX_PACKAGES = 100_000;
 
 const MAX_UNZIPPED_BYTES = 100 * 1024 * 1024;
 const MAX_FINDINGS = 20_000;
@@ -51,6 +64,9 @@ const trivySchema = z.object({
       z.object({
         Target: z.string(),
         Type: z.string().optional(),
+        Packages: z
+          .array(z.object({ Name: z.string().max(500), Version: z.string().max(200).optional(), Relationship: z.string().optional() }))
+          .nullish(),
         Vulnerabilities: z
           .array(
             z.object({
@@ -144,6 +160,7 @@ export function parseArtifact(zip: Uint8Array): ScanResults {
   const completed: Tool[] = [];
   const failed: Tool[] = [];
   const all: Parsed[] = [];
+  let inventory: InventoryPackage[] | undefined;
   for (const tool of TOOLS) {
     const report = read(`${tool}.json`);
     if (manifest.tools[tool].status !== 'ok' || report === undefined) {
@@ -151,59 +168,80 @@ export function parseArtifact(zip: Uint8Array): ScanResults {
       continue;
     }
     completed.push(tool);
-    all.push(...PARSERS[tool](report));
+    if (tool === 'trivy') {
+      // Parsed here once: trivy's report holds both its findings and the package inventory.
+      const trivy = trivySchema.parse(report);
+      all.push(...trivyFindings(trivy));
+      if (trivy.Results?.some((r) => r.Packages)) inventory = inventoryOf(trivy);
+    } else {
+      all.push(...PARSERS[tool](report));
+    }
     if (all.length > MAX_FINDINGS) throw new Error(`The results list more than ${MAX_FINDINGS} findings.`);
   }
-  return { completed, failed, findings: mergeByFingerprint(all).map((f) => ({ ...f, issueKey: issueKeyFor(f) })) };
+  return { completed, failed, findings: mergeByFingerprint(all).map((f) => ({ ...f, issueKey: issueKeyFor(f) })), inventory };
 }
+
+function inventoryOf(report: TrivyReport): InventoryPackage[] {
+  const out: InventoryPackage[] = [];
+  for (const r of report.Results ?? []) {
+    for (const p of r.Packages ?? []) {
+      if (!r.Type || !p.Version) continue;
+      out.push({ type: r.Type, target: r.Target, name: p.Name, version: p.Version, direct: p.Relationship === 'direct' || p.Relationship === 'root' });
+    }
+  }
+  if (out.length > MAX_PACKAGES) throw new Error(`The results list more than ${MAX_PACKAGES} packages.`);
+  return out;
+}
+
+type TrivyReport = z.infer<typeof trivySchema>;
 
 type Parsed = Omit<NormalizedFinding, 'issueKey'>;
 
-const PARSERS: Record<Tool, (report: unknown) => Parsed[]> = {
-  trivy(report) {
-    const out: Parsed[] = [];
-    for (const r of trivySchema.parse(report).Results ?? []) {
-      for (const v of r.Vulnerabilities ?? []) {
-        out.push({
-          // The installed version is left out on purpose: upgrading to another vulnerable version is the same problem.
-          fingerprint: `dependency:${r.Type ?? ''}:${r.Target}:${v.PkgName}:${v.VulnerabilityID}`,
-          kind: 'dependency',
-          tool: 'trivy',
-          ruleId: v.VulnerabilityID,
-          // The vulnerability's own title; the package is shown by its issue (see grouping.ts).
-          title: v.Title ?? v.VulnerabilityID,
-          severity: severity(v.Severity),
-          file: r.Target,
-          line: null,
-          vulnerabilityId: v.VulnerabilityID,
-          details: {
-            ecosystem: r.Type ?? null,
-            package: v.PkgName,
-            installedVersion: v.InstalledVersion ?? null,
-            fixedVersion: v.FixedVersion || null,
-            url: v.PrimaryURL ?? null,
-          },
-        });
-      }
-      for (const m of r.Misconfigurations ?? []) {
-        if (m.Status && m.Status !== 'FAIL') continue;
-        out.push({
-          fingerprint: `iac:${m.ID}:${r.Target}:${m.CauseMetadata?.Resource ?? ''}:${sha256(m.Message ?? '')}`,
-          kind: 'iac',
-          tool: 'trivy',
-          ruleId: m.ID,
-          title: m.Title ?? m.ID,
-          severity: severity(m.Severity),
-          file: r.Target,
-          line: m.CauseMetadata?.StartLine ?? null,
-          vulnerabilityId: null,
-          details: { message: m.Message ?? null, resolution: m.Resolution ?? null, url: m.PrimaryURL ?? null },
-        });
-      }
+function trivyFindings(report: TrivyReport): Parsed[] {
+  const out: Parsed[] = [];
+  for (const r of report.Results ?? []) {
+    for (const v of r.Vulnerabilities ?? []) {
+      out.push({
+        // The installed version is left out on purpose: upgrading to another vulnerable version is the same problem.
+        fingerprint: `dependency:${r.Type ?? ''}:${r.Target}:${v.PkgName}:${v.VulnerabilityID}`,
+        kind: 'dependency',
+        tool: 'trivy',
+        ruleId: v.VulnerabilityID,
+        // The vulnerability's own title; the package is shown by its issue (see grouping.ts).
+        title: v.Title ?? v.VulnerabilityID,
+        severity: severity(v.Severity),
+        file: r.Target,
+        line: null,
+        vulnerabilityId: v.VulnerabilityID,
+        details: {
+          ecosystem: r.Type ?? null,
+          package: v.PkgName,
+          installedVersion: v.InstalledVersion ?? null,
+          fixedVersion: v.FixedVersion || null,
+          url: v.PrimaryURL ?? null,
+        },
+      });
     }
-    return out;
-  },
+    for (const m of r.Misconfigurations ?? []) {
+      if (m.Status && m.Status !== 'FAIL') continue;
+      out.push({
+        fingerprint: `iac:${m.ID}:${r.Target}:${m.CauseMetadata?.Resource ?? ''}:${sha256(m.Message ?? '')}`,
+        kind: 'iac',
+        tool: 'trivy',
+        ruleId: m.ID,
+        title: m.Title ?? m.ID,
+        severity: severity(m.Severity),
+        file: r.Target,
+        line: m.CauseMetadata?.StartLine ?? null,
+        vulnerabilityId: null,
+        details: { message: m.Message ?? null, resolution: m.Resolution ?? null, url: m.PrimaryURL ?? null },
+      });
+    }
+  }
+  return out;
+}
 
+const PARSERS: Record<Exclude<Tool, 'trivy'>, (report: unknown) => Parsed[]> = {
   opengrep(report) {
     return opengrepSchema.parse(report).results.map((r) => {
       const snippet = r.extra.lines?.trim() ?? '';

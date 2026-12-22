@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import { DB, type Db } from '../db/db.module.js';
 import { assetProjects, assets, hosts } from '../db/schema.js';
 import { FindingsStore } from '../scans/findings-store.js';
-import { IntelService } from '../scans/intel.service.js';
+import { AlertsService } from '../alerts/alerts.service.js';
 import { SerialQueue } from '../serial-queue.js';
 import { EolService } from './eol.service.js';
 import type { AgentReport } from './report-schema.js';
@@ -23,7 +23,7 @@ export class HostsService {
     @Inject(DB) private readonly db: Db,
     private readonly store: FindingsStore,
     private readonly eol: EolService,
-    private readonly intel: IntelService,
+    private readonly alerts: AlertsService,
   ) {}
 
   /** Adds a host and returns its key; only the key's hash is stored, so this is the one time it is seen. */
@@ -59,8 +59,8 @@ export class HostsService {
       const eol = await this.eol.lookup(productsFor(report));
       const results = evaluate(report, eol);
       const at = new Date();
-      const newCves = this.store.apply(assetId, results, at, null);
-      if (newCves.length) void this.intel.refresh(newCves);
+      const applied = this.store.apply(assetId, results, at, null);
+      void this.alerts.afterApply(assetId, applied).catch(() => undefined); // logged by AlertsService
       const { packages, ...facts } = report;
       this.db
         .update(hosts)

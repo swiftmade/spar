@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { eq, inArray } from 'drizzle-orm';
 import { DB, type Db } from '../db/db.module.js';
-import { findings } from '../db/schema.js';
+import { assetSources, findings, packages } from '../db/schema.js';
 import type { ScanResults } from './results.js';
 
 /**
@@ -15,10 +15,16 @@ export class FindingsStore {
   /**
    * Updates an asset's findings from one complete look at it, in one transaction: new findings open, known
    * ones are refreshed (and reopened if they had been fixed), and open findings a completed tool no longer
-   * reports are marked fixed. Ignored findings stay ignored. Returns CVE ids seen for the first time.
+   * reports are marked fixed. Ignored findings stay ignored. A package inventory, if the results carry one,
+   * replaces the asset's.
+   *
+   * New findings are baseline when their source (tool, check, agent area) has never completed on this asset
+   * before: a first scan, or a newly added check, describes the asset as it is, and is not news to alert on.
    */
-  apply(assetId: number, results: ScanResults, at: Date, runId: number | null): string[] {
+  apply(assetId: number, results: ScanResults, at: Date, runId: number | null): Applied {
     return this.db.transaction((tx) => {
+      const completedBefore = new Set(tx.select({ source: assetSources.source }).from(assetSources).where(eq(assetSources.assetId, assetId)).all().map((s) => s.source));
+      const baseline: string[] = [];
       const existing = new Map(
         tx
           .select({
@@ -59,6 +65,7 @@ export class FindingsStore {
             .values({ ...f, assetId, status: 'open', firstSeenRunId: runId, firstSeenAt: at, lastSeenRunId: runId, lastSeenAt: at })
             .run();
           if (f.vulnerabilityId) newCves.add(f.vulnerabilityId);
+          if (!completedBefore.has(f.tool)) baseline.push(f.fingerprint);
           continue;
         }
         const same =
@@ -97,7 +104,22 @@ export class FindingsStore {
           tx.update(findings).set({ status: 'fixed', fixedAt: at }).where(eq(findings.id, f.id)).run();
         }
       }
-      return [...newCves];
+      const firstRuns = results.completed.filter((s) => !completedBefore.has(s));
+      if (firstRuns.length) tx.insert(assetSources).values(firstRuns.map((source) => ({ assetId, source, firstCompletedAt: at }))).run();
+      if (results.inventory) {
+        tx.delete(packages).where(eq(packages.assetId, assetId)).run();
+        for (let i = 0; i < results.inventory.length; i += 500) {
+          tx.insert(packages).values(results.inventory.slice(i, i + 500).map((p) => ({ assetId, ...p }))).run();
+        }
+      }
+      return { newCves: [...newCves], baseline };
     });
   }
+}
+
+export interface Applied {
+  /** CVE ids seen for the first time, to fetch exploitability data for. */
+  newCves: string[];
+  /** Fingerprints of new findings that are the asset's baseline rather than news (see apply). */
+  baseline: string[];
 }

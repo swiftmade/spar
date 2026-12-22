@@ -9,6 +9,8 @@ import { PollSchedule } from '../github/poll-schedule.js';
 import { GitHubAppService } from '../github/github-app.service.js';
 import { WORKFLOW_FILE } from '../github/setup-pr.js';
 import { type PrRun, ReviewService } from '../reviews/review.service.js';
+import { AlertsService } from '../alerts/alerts.service.js';
+import { OsvService } from '../advisories/osv.service.js';
 import { FindingsStore } from './findings-store.js';
 import { IntelService } from './intel.service.js';
 import { parseArtifact, type ScanResults } from './results.js';
@@ -43,6 +45,8 @@ export class ScanService implements OnApplicationBootstrap, OnApplicationShutdow
     private readonly intel: IntelService,
     private readonly reviews: ReviewService,
     private readonly store: FindingsStore,
+    private readonly osv: OsvService,
+    private readonly alerts: AlertsService,
   ) {}
 
   onApplicationBootstrap() {
@@ -159,16 +163,18 @@ export class ScanService implements OnApplicationBootstrap, OnApplicationShutdow
       return void record('failed', `spar could not read the results: ${(e as Error).message}`);
     }
 
+    // Dependencies matched the same way on PRs and the default branch, so a PR review compares like with like.
+    results = await this.osv.resolve(results);
     if (pullRequest) {
       // A PR scan reviews the PR; only default-branch scans change the repository's findings.
       return void record('ingested', await this.reviews.review(repo, run, results, auth), results.findings.length);
     }
-    const newCves = this.store.apply(repo.assetId, results, new Date(run.updated_at), run.id);
+    const applied = this.store.apply(repo.assetId, results, new Date(run.updated_at), run.id);
     record(
       'ingested',
       results.failed.length ? `Did not complete: ${results.failed.join(', ')}. Their earlier findings were kept open.` : null,
       results.findings.length,
     );
-    if (newCves.length) void this.intel.refresh(newCves);
+    void this.alerts.afterApply(repo.assetId, applied).catch((e) => this.log.warn(`Alerts failed: ${(e as Error).message}`));
   }
 }

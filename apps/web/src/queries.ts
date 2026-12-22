@@ -21,7 +21,7 @@ export const keys = {
   projectIssues: (project: ProjectRef, status: FindingStatus) => ['projects', project, 'issues', status] as const,
   asset: (id: number, status: FindingStatus) => ['assets', id, status] as const,
   github: ['github'] as const,
-  claudeKey: ['settings', 'claude-key'] as const,
+  settings: ['settings'] as const,
 };
 
 export const useSession = () => useQuery({ queryKey: keys.session, queryFn: api.session, staleTime: Infinity });
@@ -40,7 +40,7 @@ export const useAsset = (id: number, status: FindingStatus) =>
 export const useGitHub = (refetchInterval?: Interval<Awaited<ReturnType<typeof api.github>>>) =>
   useQuery({ queryKey: keys.github, queryFn: api.github, refetchInterval });
 
-export const useClaudeKey = () => useQuery({ queryKey: keys.claudeKey, queryFn: async () => (await api.settings()).claudeKey });
+export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: api.settings });
 
 /**
  * A mutation that refreshes the data it touches. Assets, projects and issues are intertwined (counts roll
@@ -57,7 +57,7 @@ export function useAction<TArgs = void, TResult = unknown>(
       const groups: Record<typeof invalidate, ReadonlyArray<readonly string[]>> = {
         findings: [keys.projects, ['assets']],
         github: [keys.github, keys.projects, ['assets']],
-        settings: [keys.claudeKey],
+        settings: [keys.settings],
         session: [keys.session],
       };
       await Promise.all(groups[invalidate].map((queryKey) => client.invalidateQueries({ queryKey })));

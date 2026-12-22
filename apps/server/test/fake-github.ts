@@ -63,6 +63,11 @@ export class FakeGitHub {
   /** Stand-ins for CISA's KEV feed and FIRST's EPSS API, served from this server too. */
   kev = ['CVE-2021-23337'];
   epss: Record<string, number> = { 'CVE-2021-23337': 0.2, 'CVE-2020-8203': 0.05 };
+  /** OSV: advisories by id, and which ids affect `ecosystem|name|version`. */
+  osvVulns: Record<string, { id: string; modified: string; [k: string]: unknown }> = {};
+  osvAffects: Record<string, string[]> = {};
+  /** Messages posted to /hooks/alerts (a Slack-style incoming webhook). */
+  alerts: string[] = [];
   /** Injected failures: the next `times` requests matching `match` (against "METHOD /path") get this response. */
   failures: Array<{ match: RegExp; status: number; message: string; times: number }> = [];
   private tokens = new Map<string, number>();
@@ -146,6 +151,20 @@ export class FakeGitHub {
     if (path === '/intel/epss') {
       const ids = (url.searchParams.get('cve') ?? '').split(',');
       return [200, { data: ids.filter((id) => id in this.epss).map((cve) => ({ cve, epss: String(this.epss[cve]), percentile: '0.9' })) }];
+    }
+    if (method === 'POST' && path === '/osv/querybatch') {
+      const queries = (body as { queries: Array<{ package: { ecosystem: string; name: string }; version: string }> }).queries;
+      return [200, {
+        results: queries.map((q) => {
+          const ids = this.osvAffects[`${q.package.ecosystem}|${q.package.name}|${q.version}`] ?? [];
+          return ids.length ? { vulns: ids.map((id) => ({ id, modified: this.osvVulns[id].modified })) } : {};
+        }),
+      }];
+    }
+    if ((m = path.match(/^\/osv\/vulns\/(.+)$/))) return this.osvVulns[decodeURIComponent(m[1])] ? [200, this.osvVulns[decodeURIComponent(m[1])]] : notFound;
+    if (method === 'POST' && path === '/hooks/alerts') {
+      this.alerts.push((body as { text: string }).text);
+      return [200, 'ok'];
     }
     if ((m = path.match(/^\/blob\/(\d+)$/))) {
       const run = this.runs.find((r) => r.id === Number(m![1]));

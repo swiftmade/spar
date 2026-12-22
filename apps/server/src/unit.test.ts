@@ -92,3 +92,16 @@ describe('GitHub auth helpers', () => {
     expect(verifyWebhookSignature('secret', body, undefined)).toBe(false);
   });
 });
+
+import { cvss3Score } from './advisories/cvss.js';
+
+describe('cvss3Score', () => {
+  it('matches the scores FIRST’s calculator gives', () => {
+    expect(cvss3Score('CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H')).toBe(9.8);
+    expect(cvss3Score('CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H')).toBe(7.2); // lodash CVE-2021-23337
+    expect(cvss3Score('CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N')).toBe(6.1);
+    expect(cvss3Score('CVSS:3.0/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:N')).toBe(0);
+    expect(cvss3Score('CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N')).toBeNull();
+    expect(cvss3Score('CVSS:3.1/AV:X/AC:L')).toBeNull();
+  });
+});

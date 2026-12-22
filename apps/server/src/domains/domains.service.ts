@@ -6,6 +6,7 @@ import { and, eq, isNotNull, isNull, lt, or } from 'drizzle-orm';
 import { CONFIG, type Config } from '../config.js';
 import { DB, type Db } from '../db/db.module.js';
 import { assetProjects, assets, domains } from '../db/schema.js';
+import { AlertsService } from '../alerts/alerts.service.js';
 import { FindingsStore } from '../scans/findings-store.js';
 import { SerialQueue } from '../serial-queue.js';
 import { parseScanOutput } from './scan-output.js';
@@ -36,6 +37,7 @@ export class DomainsService implements OnApplicationBootstrap, OnApplicationShut
     @Inject(DB) private readonly db: Db,
     @Inject(CONFIG) private readonly config: Config,
     private readonly store: FindingsStore,
+    private readonly alerts: AlertsService,
   ) {}
 
   onApplicationBootstrap() {
@@ -131,7 +133,7 @@ export class DomainsService implements OnApplicationBootstrap, OnApplicationShut
     }
     try {
       const output = parseScanOutput(await this.runScanner(domain.hostname));
-      if (output.ok) this.store.apply(assetId, output.results, at, null);
+      if (output.ok) await this.alerts.afterApply(assetId, this.store.apply(assetId, output.results, at, null));
       else error = output.error;
     } catch (e) {
       error = (e as Error).message;

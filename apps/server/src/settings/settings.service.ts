@@ -5,7 +5,10 @@ import { DB, type Db } from '../db/db.module.js';
 import { settings } from '../db/schema.js';
 
 const CLAUDE_KEY = 'claude_api_key';
+/** A Slack-compatible incoming webhook URL. It is a secret: anyone holding it can post to the channel. */
+const ALERT_WEBHOOK = 'alert_webhook_url';
 
+/** Settings stored in the database. Secrets are encrypted with SPAR_SECRET_KEY and never sent back whole. */
 @Injectable()
 export class SettingsService {
   constructor(
@@ -21,20 +24,46 @@ export class SettingsService {
 
   /** The decrypted key, for the fix runner in a later milestone. */
   claudeKey(): string | null {
-    const row = this.db.select().from(settings).where(eq(settings.key, CLAUDE_KEY)).get();
-    return row ? this.box.decrypt(row.value) : null;
+    return this.secret(CLAUDE_KEY);
   }
 
   setClaudeKey(key: string): void {
-    const value = this.box.encrypt(key);
-    this.db
-      .insert(settings)
-      .values({ key: CLAUDE_KEY, value })
-      .onConflictDoUpdate({ target: settings.key, set: { value } })
-      .run();
+    this.setSecret(CLAUDE_KEY, key);
   }
 
   removeClaudeKey(): void {
-    this.db.delete(settings).where(eq(settings.key, CLAUDE_KEY)).run();
+    this.remove(CLAUDE_KEY);
+  }
+
+  /** Where alerts go, as the UI may show it: the host only, since the path is the secret part. */
+  alertWebhookStatus(): { configured: boolean; host: string | null } {
+    const url = this.alertWebhook();
+    return { configured: url !== null, host: url ? new URL(url).host : null };
+  }
+
+  alertWebhook(): string | null {
+    return this.secret(ALERT_WEBHOOK);
+  }
+
+  setAlertWebhook(url: string): void {
+    this.setSecret(ALERT_WEBHOOK, url);
+  }
+
+  removeAlertWebhook(): void {
+    this.remove(ALERT_WEBHOOK);
+  }
+
+  private secret(key: string): string | null {
+    const row = this.db.select().from(settings).where(eq(settings.key, key)).get();
+    return row ? this.box.decrypt(row.value) : null;
+  }
+
+  private setSecret(key: string, plain: string): void {
+    const value = this.box.encrypt(plain);
+    this.db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } }).run();
+  }
+
+  private remove(key: string): void {
+    this.db.delete(settings).where(eq(settings.key, key)).run();
   }
 }

@@ -38,6 +38,7 @@ const schema = z.object({
   SPAR_VULNERABILITY_INTEL: z.enum(['on', 'off']).default('on'),
   SPAR_KEV_URL: z.url().default('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json'),
   SPAR_EPSS_URL: z.url().default('https://api.first.org/data/v1/epss'),
+  SPAR_OSV_URL: z.url().default('https://api.osv.dev/v1').transform(withoutTrailingSlash),
   SPAR_EOL_URL: z.url().default('https://endoflife.date/api/v1').transform(withoutTrailingSlash),
   SPAR_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(30).default(300),
   SPAR_SCANNER_BIN: z.string().default('spar-scan'),
@@ -67,10 +68,11 @@ export interface Config {
    */
   pollIntervalMs: number;
   /**
-   * Exploitability data (CISA KEV, FIRST EPSS) and end-of-life dates (endoflife.date) need internet access;
-   * off, findings are ranked by severity only and hosts get no end-of-life findings.
+   * Exploitability data (CISA KEV, FIRST EPSS), end-of-life dates (endoflife.date) and advisories (OSV) need
+   * internet access. Off: findings are ranked by severity only, hosts get no end-of-life findings, and
+   * dependencies are matched only by trivy, at scan time.
    */
-  vulnerabilityIntel: { kevUrl: string; epssUrl: string; eolUrl: string } | null;
+  vulnerabilityIntel: { kevUrl: string; epssUrl: string; eolUrl: string; osvUrl: string } | null;
   /** The site scanner built from scanner/ (in the image: /usr/local/bin/spar-scan). */
   scannerBin: string;
   /** How often each verified domain is checked (SPAR_DOMAIN_CHECK_HOURS, default 24); 0 checks only on request. */
@@ -108,7 +110,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     actionRef: e.SPAR_ACTION_REF,
     timeZone: e.SPAR_TIMEZONE,
     pollIntervalMs: e.SPAR_POLL_INTERVAL_SECONDS * 1000,
-    vulnerabilityIntel: e.SPAR_VULNERABILITY_INTEL === 'on' ? { kevUrl: e.SPAR_KEV_URL, epssUrl: e.SPAR_EPSS_URL, eolUrl: e.SPAR_EOL_URL } : null,
+    vulnerabilityIntel: e.SPAR_VULNERABILITY_INTEL === 'on' ? { kevUrl: e.SPAR_KEV_URL, epssUrl: e.SPAR_EPSS_URL, eolUrl: e.SPAR_EOL_URL, osvUrl: e.SPAR_OSV_URL } : null,
     scannerBin: e.SPAR_SCANNER_BIN,
     domainCheckIntervalMs: e.SPAR_DOMAIN_CHECK_HOURS * 60 * 60 * 1000,
     dnsServer: e.SPAR_DNS_SERVER,

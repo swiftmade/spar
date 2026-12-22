@@ -68,6 +68,9 @@ export interface Finding {
     cwe?: string[];
     snippet?: string;
     locations?: Array<{ file: string; line: number | null }>;
+    /** Dependencies matched against OSV: the advisories merged into this finding, and a note when none rated it. */
+    advisories?: string[];
+    severityNote?: string;
     /** Domain checks: why it matters, how to fix it, and a prompt for a coding agent. */
     why?: string;
     fix?: string;
@@ -149,6 +152,13 @@ export interface GitHubStatus {
   }>;
 }
 
+export interface AlertsStatus {
+  configured: boolean;
+  /** Only the webhook's host: its path is the secret part. */
+  host: string | null;
+  lastError: string | null;
+}
+
 export interface ClaudeKeyStatus {
   configured: boolean;
   last4: string | null;
@@ -213,7 +223,10 @@ export const api = {
   retrySetup: (repoId: number) => call('POST', `/api/github/repositories/${repoId}/setup`),
   disconnect: () => call('DELETE', '/api/github/app'),
 
-  settings: () => call<{ claudeKey: ClaudeKeyStatus }>('GET', '/api/settings'),
+  settings: () => call<{ claudeKey: ClaudeKeyStatus; alerts: AlertsStatus }>('GET', '/api/settings'),
+  setAlertWebhook: (url: string) => call('PUT', '/api/settings/alert-webhook', { url }),
+  removeAlertWebhook: () => call('DELETE', '/api/settings/alert-webhook'),
+  testAlertWebhook: () => call('POST', '/api/settings/alert-webhook/test'),
   setClaudeKey: (key: string) => call<{ claudeKey: ClaudeKeyStatus }>('PUT', '/api/settings/claude-key', { key }),
   removeClaudeKey: () => call('DELETE', '/api/settings/claude-key'),
 };

@@ -294,3 +294,80 @@ export type Finding = typeof findings.$inferSelect;
 export type Asset = typeof assets.$inferSelect;
 export type Project = typeof projects.$inferSelect;
 export type ScanRun = typeof scanRuns.$inferSelect;
+
+/** The packages a repository depends on, from its latest default-branch scan: what new advisories are matched against. */
+export const packages = sqliteTable(
+  'packages',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    assetId: integer('asset_id')
+      .notNull()
+      .references(() => assets.id, { onDelete: 'cascade' }),
+    /** trivy's package type (npm, pip…), and the lockfile or manifest. */
+    type: text('type').notNull(),
+    target: text('target').notNull(),
+    name: text('name').notNull(),
+    version: text('version').notNull(),
+    direct: integer('direct', { mode: 'boolean' }).notNull(),
+  },
+  (t) => [index('packages_asset').on(t.assetId)],
+);
+
+/** OSV advisories spar has matched, cached until OSV says one was modified. Only what spar uses is kept. */
+export const advisories = sqliteTable('advisories', {
+  id: text('id').primaryKey(),
+  modified: text('modified').notNull(),
+  data: text('data', { mode: 'json' }).notNull().$type<AdvisoryData>(),
+});
+
+export interface AdvisoryData {
+  aliases: string[];
+  summary: string | null;
+  published: string | null;
+  withdrawn: boolean;
+  /** GitHub's rating (critical, high, moderate, low), when the advisory has one. */
+  ratedSeverity: string | null;
+  cvssV3: string | null;
+  url: string | null;
+  /** Fixed versions per affected package, keyed by `${ecosystem}:${name}`. */
+  fixed: Record<string, string[]>;
+}
+
+/**
+ * When each source (a tool, a scanner check, an agent area) first completed on an asset. Findings from a
+ * source's first run are the asset's baseline, not news, so they never alert.
+ */
+export const assetSources = sqliteTable(
+  'asset_sources',
+  {
+    assetId: integer('asset_id')
+      .notNull()
+      .references(() => assets.id, { onDelete: 'cascade' }),
+    source: text('source').notNull(),
+    firstCompletedAt: integer('first_completed_at', { mode: 'timestamp' }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.assetId, t.source] })],
+);
+
+export const ALERT_REASONS = ['critical', 'exploited'] as const;
+
+/**
+ * Each finding alerts at most once per reason (a critical finding; a finding exploited in the wild), so a new
+ * critical CVE in a package that already has an issue is still news. Baseline rows are recorded unsent and
+ * never go out. Messages group findings by issue.
+ */
+export const alerts = sqliteTable(
+  'alerts',
+  {
+    assetId: integer('asset_id')
+      .notNull()
+      .references(() => assets.id, { onDelete: 'cascade' }),
+    fingerprint: text('fingerprint').notNull(),
+    reason: text('reason', { enum: ALERT_REASONS }).notNull(),
+    createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
+    /** Null: a baseline record (never sent), or not delivered yet. */
+    sentAt: integer('sent_at', { mode: 'timestamp' }),
+    baseline: integer('baseline', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.assetId, t.fingerprint, t.reason] })],
+);

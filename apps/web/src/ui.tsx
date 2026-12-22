@@ -268,7 +268,9 @@ function FindingDetail({ finding: f }: { finding: Finding }) {
           <strong>Rotate it:</strong> removing a leaked secret from the code does not make it safe.
         </p>
       )}
+      {d.severityNote && <p className="muted small">{d.severityNote}</p>}
       <p className="meta-line">
+        {d.advisories && d.advisories.length > 1 && <span>{d.advisories.join(' · ')}</span>}
         {d.cwe && d.cwe.length > 0 && <span>{d.cwe.join(' · ')}</span>}
         <span>{f.ruleId}</span>
       </p>

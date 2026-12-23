@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
 import { CONFIG, type Config } from '../config.js';
 import { SecretBox } from '../crypto/secret-box.js';
 import { DB, type Db } from '../db/db.module.js';
@@ -96,6 +97,12 @@ export class GitHubAppService {
     } catch {
       return false;
     }
+  }
+
+  /** Follows a rename on GitHub: it changes the App's address too, which spar links to. Call through SyncService. */
+  async syncApp(): Promise<void> {
+    const app = await this.api.request<{ id: number; slug: string; name: string; html_url: string }>('GET', '/app', { auth: this.appAuth() });
+    this.db.update(githubApp).set({ slug: app.slug, name: app.name, htmlUrl: app.html_url }).where(eq(githubApp.id, app.id)).run();
   }
 
   /** Points the App's webhook at the current SPAR_URL, in case it changed since the App was created. */

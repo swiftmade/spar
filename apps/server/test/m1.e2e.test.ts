@@ -166,6 +166,20 @@ describe('M1: deploy, set up, connect GitHub, open setup PRs', () => {
       expect(raw).not.toContain('PRIVATE KEY');
       expect(raw).not.toContain(gh.webhookSecret);
     });
+
+    it('follows a rename of the App on GitHub, and still syncs when GitHub does not answer that question', async () => {
+      gh.appSlug = 'acme-spar';
+      await syncNow();
+      const renamed = { name: 'acme-spar', htmlUrl: 'https://github.com/apps/acme-spar', installUrl: 'https://github.com/apps/acme-spar/installations/new', credentialsReadable: true };
+      expect((await status()).app).toEqual(renamed);
+
+      gh.appSlug = 'spar-test';
+      gh.failures.push({ match: /^GET \/app$/, status: 500, message: 'down', times: 1 });
+      await syncNow();
+      expect((await status()).app).toEqual(renamed);
+      await syncNow();
+      expect((await status()).app.name).toBe('spar-test');
+    });
   });
 
   describe('after the user installs the App on selected repositories', () => {

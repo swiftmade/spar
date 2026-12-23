@@ -7,6 +7,12 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY scanner/ ./
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/spar-scan ./cmd/spar-scan
+# The licenses of Go and of the libraries that end up inside it.
+RUN --mount=type=cache,target=/go/pkg/mod set -e; \
+    mkdir -p "/out/licenses/go@$(go env GOVERSION | sed s/go//)" && cp /usr/local/go/LICENSE /out/licenses/go@*/; \
+    go version -m /out/spar-scan | awk '$1 == "dep" { print $2, $3 }' | while read -r path version; do \
+      mkdir -p "/out/licenses/$path@$version"; cp "$(go list -m -f '{{.Dir}}' "$path")"/LICENSE* "/out/licenses/$path@$version/"; \
+    done
 
 FROM node:24-slim AS build
 # better-sqlite3 compiles from source when no prebuilt binary matches; only the build stage needs the toolchain.
@@ -18,8 +24,10 @@ COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
 RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
 COPY . .
+COPY --from=scanner /out/licenses /go-licenses
 RUN pnpm -r build \
- && pnpm --filter @spar/server deploy --prod --legacy /out/server
+ && pnpm --filter @spar/server deploy --prod --legacy /out/server \
+ && node scripts/open-source.mjs --go /go-licenses --out /out/server/open-source.json --text /out/THIRD_PARTY_LICENSES.txt
 
 FROM node:24-slim
 ENV NODE_ENV=production
@@ -28,6 +36,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY --from=scanner /out/spar-scan /usr/local/bin/spar-scan
 WORKDIR /app
 COPY --from=build /out/server ./server
+COPY --from=build /out/THIRD_PARTY_LICENSES.txt /src/LICENSE ./
 # The server finds the UI at ../../web/dist from its own dist folder, and keeps data in /data by default.
 COPY --from=build /src/apps/web/dist ./web/dist
 RUN mkdir -p /data && chown node:node /data

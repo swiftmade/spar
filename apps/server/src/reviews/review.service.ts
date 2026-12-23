@@ -2,10 +2,13 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray } from 'drizzle-orm';
 import { CONFIG, type Config } from '../config.js';
 import { DB, type Db } from '../db/db.module.js';
-import { findings, pullRequestReviews, type Repository, SEVERITIES } from '../db/schema.js';
+import { assetSources, findings, pullRequestReviews, type Repository, SEVERITIES } from '../db/schema.js';
 import { openPullRequests, orNull } from '../github/github-api.js';
 import { GitHubAppService } from '../github/github-app.service.js';
+import { LICENSES_TOOL } from '../licenses/licenses.service.js';
 import { countIssues, describeIssue, groupIssues, SEVERITY_RANK } from '../scans/grouping.js';
+import { autoReason } from '../scans/auto-ignore.js';
+import { ruleFinder } from '../scans/ignore-rules.js';
 import type { NormalizedFinding, ScanResults } from '../scans/results.js';
 
 /** The parts of a workflow run a review needs. `pull_requests` is empty for PRs from forks. */
@@ -22,7 +25,7 @@ export interface PrRun {
 const MARKER = '<!-- spar:review -->';
 const MAX_LISTED = 25;
 const ICON: Record<string, string> = { critical: '🔴', high: '🟠', medium: '🟡', low: '⚪', info: '⚪' };
-const KIND: Record<string, string> = { dependency: 'Dependency', code: 'Code', secret: 'Secret', iac: 'Infrastructure' };
+const KIND: Record<string, string> = { dependency: 'Dependency', license: 'License', code: 'Code', secret: 'Secret', iac: 'Infrastructure' };
 
 /**
  * Reviews a pull request's scan: what it adds that the default branch does not already have, and what it
@@ -48,8 +51,11 @@ export class ReviewService {
       .where(and(eq(findings.assetId, repo.assetId), inArray(findings.status, ['open', 'ignored'])))
       .all();
     const known = new Set(baseline.map((f) => f.fingerprint));
+    // Until licenses were checked on the default branch, spar cannot tell which ones the PR brings.
+    const licensesKnown = !!this.db.select().from(assetSources).where(and(eq(assetSources.assetId, repo.assetId), eq(assetSources.source, LICENSES_TOOL))).get();
+    const ruleFor = ruleFinder(this.db, repo.assetId);
     const added = results.findings
-      .filter((f) => !known.has(f.fingerprint))
+      .filter((f) => !known.has(f.fingerprint) && !ruleFor(f) && !autoReason(f, { host: false, knownExploited: false, epss: null }) && (licensesKnown || f.kind !== 'license'))
       .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || a.title.localeCompare(b.title));
     // "Fixed" needs a full scan: opengrep only reports what a PR introduces, so only trivy and gitleaks count.
     const reported = new Set(results.findings.map((f) => f.fingerprint));

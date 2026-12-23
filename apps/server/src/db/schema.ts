@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 const createdAt = () =>
   integer('created_at', { mode: 'timestamp' })
@@ -72,9 +72,16 @@ export const assets = sqliteTable('assets', {
 });
 
 /** What a team cares about: a product or service, and the assets behind it. */
+/** How people get a project's software: over a network, as a copy (which covers the first too), or none of it matters. */
+export const LICENSE_USES = ['network', 'distribution', 'none'] as const;
+export type LicenseUse = (typeof LICENSE_USES)[number];
 export const projects = sqliteTable('projects', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   name: text('name').notNull().unique(),
+  /** Which license obligations matter to it, and licenses it decided on (licenses/policy.ts). */
+  licenseUse: text('license_use', { enum: LICENSE_USES }).notNull().default('distribution'),
+  licensesAllowed: text('licenses_allowed', { mode: 'json' }).$type<string[]>().notNull().default([]),
+  licensesDenied: text('licenses_denied', { mode: 'json' }).$type<string[]>().notNull().default([]),
   createdAt: createdAt(),
 });
 
@@ -131,6 +138,17 @@ export const domains = sqliteTable('domains', {
   lastError: text('last_error'),
 });
 
+/** A domain's favicon, as its last check found it. In a table of its own, so lists of domains never load the images. */
+export const domainIcons = sqliteTable('domain_icons', {
+  assetId: integer('asset_id')
+    .primaryKey()
+    .references(() => assets.id, { onDelete: 'cascade' }),
+  contentType: text('content_type').notNull(),
+  data: blob('data', { mode: 'buffer' }).notNull(),
+  /** Of the data: goes in the URL, so browsers keep an icon until it changes. */
+  hash: text('hash').notNull(),
+});
+
 /**
  * A server that runs spar-agent. The agent proves itself with a key spar shows once; only its hash is kept.
  * `facts` is the latest report without its package list (those become findings).
@@ -185,6 +203,8 @@ export const repositories = sqliteTable('repositories', {
    * the workflow is proposed (setupStatus pending, pr_open or pr_closed): the current one keeps scanning.
    */
   active: integer('active', { mode: 'boolean' }).notNull().default(false),
+  /** When spar first listed its releases: those published later are scanned without asking. */
+  releasesSince: integer('releases_since', { mode: 'timestamp' }),
   createdAt: createdAt(),
 });
 
@@ -192,6 +212,8 @@ export const repositories = sqliteTable('repositories', {
  * One run of spar's workflow, collected from GitHub. M2 applies findings only from default-branch runs;
  * other runs (pull requests) are recorded and skipped.
  */
+/** Events of runs that say nothing about the default branch. `release` is spar's own: a manual run on a release's tag. */
+export const OTHER_EVENTS = ['pull_request', 'release'];
 export const RUN_STATUSES = ['ingested', 'skipped', 'no_results', 'failed'] as const;
 export const scanRuns = sqliteTable(
   'scan_runs',
@@ -217,15 +239,48 @@ export const scanRuns = sqliteTable(
 );
 
 /**
- * dependency, code, secret, iac: from repository scans (dependency also covers a host's OS packages).
+ * dependency, license, code, secret, iac: from repository scans (dependency also covers a host's OS packages).
  * web, tls, dns: from checking a domain from outside. host: a server's setup, from its agent.
  */
-export const FINDING_KINDS = ['dependency', 'code', 'secret', 'iac', 'web', 'tls', 'dns', 'host'] as const;
+export const FINDING_KINDS = ['dependency', 'license', 'code', 'secret', 'iac', 'web', 'tls', 'dns', 'host'] as const;
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const;
 export const FINDING_STATUSES = ['open', 'fixed', 'ignored'] as const;
+/**
+ * Why a vulnerability in a package does not affect the software that ships it: CycloneDX's justifications,
+ * which is what a VEX document has to give (packages/vex.ts).
+ */
+export const JUSTIFICATIONS = [
+  'code_not_present',
+  'code_not_reachable',
+  'requires_configuration',
+  'requires_dependency',
+  'requires_environment',
+  'protected_by_compiler',
+  'protected_at_runtime',
+  'protected_at_perimeter',
+  'protected_by_mitigating_control',
+] as const;
+export type Justification = (typeof JUSTIFICATIONS)[number];
 export type FindingKind = (typeof FINDING_KINDS)[number];
 export type Severity = (typeof SEVERITIES)[number];
 export type FindingStatus = (typeof FINDING_STATUSES)[number];
+
+/** "Ignore this, and whatever is found later like it", on one asset. What `match` covers: scans/ignore-rules.ts. */
+export const ignoreRules = sqliteTable(
+  'ignore_rules',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    assetId: integer('asset_id')
+      .notNull()
+      .references(() => assets.id, { onDelete: 'cascade' }),
+    match: text('match').notNull(),
+    reason: text('reason').notNull(),
+    until: integer('until', { mode: 'timestamp' }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('ignore_rules_asset_match').on(t.assetId, t.match)],
+);
+export type IgnoreRule = typeof ignoreRules.$inferSelect;
 
 /** A problem found on an asset, deduplicated across runs (and scanners) by its fingerprint. */
 export const findings = sqliteTable(
@@ -257,13 +312,31 @@ export const findings = sqliteTable(
     /** Kind-specific facts (package versions, CWE, every location of a repeated secret), as JSON. */
     details: text('details', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
     status: text('status', { enum: FINDING_STATUSES }).notNull().default('open'),
+    /** On an open finding: what was said about the version before this one, which nobody confirmed for this one. */
     ignoredReason: text('ignored_reason'),
+    /** Set: ignored because it does not affect us, which goes in the VEX. Null: any other reason to ignore it. */
+    justification: text('justification', { enum: JUSTIFICATIONS }),
+    ignoredAt: integer('ignored_at', { mode: 'timestamp' }),
+    /** Someone wants to see it, whatever reason spar has to put it aside (scans/auto-ignore.ts). */
+    keepOpen: integer('keep_open', { mode: 'boolean' }).notNull().default(false),
+    /** Ignored until then. On an open finding: that day has come. */
+    ignoredUntil: integer('ignored_until', { mode: 'timestamp' }),
+    /** The rule it is ignored with, which also covers what is found later. */
+    ignoreRuleId: integer('ignore_rule_id').references(() => ignoreRules.id, { onDelete: 'set null' }),
+    /** Nobody looked at it: the rule ignored it when it was found. On an open finding: until it was exploited. */
+    autoIgnored: integer('auto_ignored', { mode: 'boolean' }).notNull().default(false),
     /** The CI run that found it, for repository scans; null for checks spar runs itself (domains). */
     firstSeenRunId: integer('first_seen_run_id'),
     lastSeenRunId: integer('last_seen_run_id'),
     firstSeenAt: integer('first_seen_at', { mode: 'timestamp' }).notNull(),
     lastSeenAt: integer('last_seen_at', { mode: 'timestamp' }).notNull(),
     fixedAt: integer('fixed_at', { mode: 'timestamp' }),
+    /** Someone said it is fixed. The next look at the asset either confirms it (and clears this) or reopens it. */
+    markedFixedAt: integer('marked_fixed_at', { mode: 'timestamp' }),
+    /** What whoever marked it fixed said about how: a commit, a link. Kept once a scan agrees, and when it comes back. */
+    fixedNote: text('fixed_note'),
+    /** Open again after having been fixed, or marked so (then markedFixedAt says when). */
+    reopenedAt: integer('reopened_at', { mode: 'timestamp' }),
   },
   (t) => [
     uniqueIndex('findings_asset_fingerprint').on(t.assetId, t.fingerprint),
@@ -322,8 +395,102 @@ export const packages = sqliteTable(
     name: text('name').notNull(),
     version: text('version').notNull(),
     direct: integer('direct', { mode: 'boolean' }).notNull(),
+    /** Only used to build or test the software: not in its SBOM. */
+    dev: integer('dev', { mode: 'boolean' }).notNull().default(false),
+    /** For one the repository does not ask for itself: up to three ways it gets in, from a direct dependency down. */
+    via: text('via', { mode: 'json' }).$type<Array<Array<{ name: string; version: string }>>>(),
+    /** Where the code imports it (spar-action 1.3 and up). Null: not looked at. */
+    usedIn: text('used_in', { mode: 'json' }).$type<PackageUse>(),
+    /** Its package URL, as trivy writes it: how an SBOM names a package. Null until a scan since spar kept them. */
+    purl: text('purl'),
+    /** SPDX ids or expressions where possible, else as the package words it. Null: not known. */
+    licenses: text('licenses', { mode: 'json' }).$type<string[]>(),
   },
   (t) => [index('packages_asset').on(t.assetId)],
+);
+
+export interface PackageUse {
+  total: number;
+  /** The first few. */
+  places: Array<{ file: string; line: number }>;
+}
+
+/** What vulnerabilities mean, in plain words: written once for each, from its advisory (explain.service.ts). */
+export const explanations = sqliteTable('explanations', {
+  /** Vulnerability, ecosystem and package. */
+  key: text('key').primaryKey(),
+  advisory: text('advisory').notNull(),
+  explanation: text('explanation', { mode: 'json' }).$type<Explanation>(),
+  createdAt: createdAt(),
+});
+
+export interface Explanation {
+  headline: string;
+  what: string;
+  affected: string;
+  fix: string;
+  model: string;
+}
+
+export const PENTEST_STATUSES = ['queued', 'running', 'done', 'stopped', 'failed'] as const;
+
+/** Pentests of a domain and what each found: a record of that day, whatever happens to the issues later. */
+export const pentests = sqliteTable(
+  'pentests',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    assetId: integer('asset_id').notNull().references(() => assets.id, { onDelete: 'cascade' }),
+    hostname: text('hostname').notNull(),
+    status: text('status', { enum: PENTEST_STATUSES }).notNull().default('queued'),
+    error: text('error'),
+    /** Email of who started it. */
+    startedBy: text('started_by').notNull(),
+    requestedAt: createdAt(),
+    startedAt: integer('started_at', { mode: 'timestamp' }),
+    finishedAt: integer('finished_at', { mode: 'timestamp' }),
+    percent: integer('percent').notNull().default(0),
+    requests: integer('requests').notNull().default(0),
+    /** How many of nuclei's templates it ran, and from which release of them. */
+    templates: integer('templates'),
+    templatesVersion: text('templates_version'),
+    results: text('results', { mode: 'json' }).$type<PentestResult[]>(),
+  },
+  (t) => [index('pentests_asset').on(t.assetId)],
+);
+
+export type Pentest = typeof pentests.$inferSelect;
+
+export interface PentestResult {
+  key: string;
+  template: string;
+  title: string;
+  severity: Severity;
+  /** The address it was found at. */
+  at: string;
+  /** What gave it away: names, versions. Never a leaked secret. */
+  found: string[];
+  description: string | null;
+  impact: string | null;
+  fix: string | null;
+  references: string[];
+  cves: string[];
+  cwes: string[];
+  cvss: number | null;
+  /** The request as a curl command, to see it again. */
+  request: string | null;
+}
+
+/** Licenses looked up at deps.dev for packages whose lockfile does not say. An empty list: deps.dev does not know either. */
+export const packageLicenses = sqliteTable(
+  'package_licenses',
+  {
+    ecosystem: text('ecosystem').notNull(),
+    name: text('name').notNull(),
+    version: text('version').notNull(),
+    licenses: text('licenses', { mode: 'json' }).$type<string[]>().notNull(),
+    checkedAt: integer('checked_at', { mode: 'timestamp' }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.ecosystem, t.name, t.version] })],
 );
 
 /** OSV advisories spar has matched, cached until OSV says one was modified. Only what spar uses is kept. */
@@ -383,4 +550,29 @@ export const alerts = sqliteTable(
     baseline: integer('baseline', { mode: 'boolean' }).notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.assetId, t.fingerprint, t.reason] })],
+);
+
+/**
+ * A repository's GitHub releases. pending: to be scanned; listed: from before spar looked, scanned on request;
+ * scanning: spar's workflow runs on its tag; ready: its SBOM is kept, and never changes; failed: see note.
+ */
+export const RELEASE_STATUSES = ['listed', 'pending', 'scanning', 'ready', 'failed'] as const;
+export const releases = sqliteTable(
+  'releases',
+  {
+    id: integer('id').primaryKey(), // GitHub's release id
+    assetId: integer('asset_id')
+      .notNull()
+      .references(() => assets.id, { onDelete: 'cascade' }),
+    tag: text('tag').notNull(),
+    publishedAt: integer('published_at', { mode: 'timestamp' }).notNull(),
+    status: text('status', { enum: RELEASE_STATUSES }).notNull(),
+    note: text('note'),
+    /** The commit its tag pointed at when the scan started; the scan must be of this one. */
+    commit: text('commit'),
+    requestedAt: integer('requested_at', { mode: 'timestamp' }),
+    /** CycloneDX JSON, as made when the release was scanned. */
+    sbom: text('sbom'),
+  },
+  (t) => [index('releases_asset').on(t.assetId)],
 );

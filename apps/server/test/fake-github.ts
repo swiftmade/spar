@@ -59,6 +59,8 @@ export class FakeGitHub {
   notModified = 0;
   runs: FakeRun[] = [];
   comments: Array<{ id: number; repo: string; issue: number; body: string }> = [];
+  /** Releases and the commits of tags; `workflow: false` marks a tag from before spar's workflow. */
+  releases: Array<{ id: number; repo: string; tag_name: string; published_at: string; draft?: boolean; prerelease?: boolean; sha: string; workflow?: boolean }> = [];
   dispatches: Array<{ repo: string; ref: string }> = [];
   /** Stand-ins for CISA's KEV feed and FIRST's EPSS API, served from this server too. */
   kev = ['CVE-2021-23337'];
@@ -66,6 +68,12 @@ export class FakeGitHub {
   /** OSV: advisories by id, and which ids affect `ecosystem|name|version`. */
   osvVulns: Record<string, { id: string; modified: string; [k: string]: unknown }> = {};
   osvAffects: Record<string, string[]> = {};
+  /** Anthropic's Messages API: what it was asked, with which key, and how it answers. */
+  claudeCalls: Array<{ key: string; body: any }> = [];
+  claude: (body: any) => [number, unknown] = () => [500, {}];
+  /** deps.dev: licenses by `SYSTEM|name|version`, and every package it was asked about. */
+  licenses: Record<string, Array<{ license: string; spdx: string }>> = {};
+  licenseLookups: string[] = [];
   /** Messages posted to /hooks/alerts (a Slack-style incoming webhook). */
   alerts: string[] = [];
   /** Injected failures: the next `times` requests matching `match` (against "METHOD /path") get this response. */
@@ -152,6 +160,19 @@ export class FakeGitHub {
       const ids = (url.searchParams.get('cve') ?? '').split(',');
       return [200, { data: ids.filter((id) => id in this.epss).map((cve) => ({ cve, epss: String(this.epss[cve]), percentile: '0.9' })) }];
     }
+    if (method === 'POST' && path === '/deps/v3alpha/versionbatch') {
+      const { requests } = body as { requests: Array<{ versionKey: { system: string; name: string; version: string } }> };
+      return [200, { responses: requests.map((request) => {
+        const k = `${request.versionKey.system}|${request.versionKey.name}|${request.versionKey.version}`;
+        this.licenseLookups.push(k);
+        return { request, ...(this.licenses[k] ? { version: { versionKey: request.versionKey, licenseDetails: this.licenses[k] } } : {}) };
+      }), nextPageToken: '' }];
+    }
+    if (method === 'POST' && path === '/anthropic/v1/messages') {
+      this.claudeCalls.push({ key: String(req.headers['x-api-key']), body });
+      const [status, answer] = this.claude(body);
+      return [status, answer];
+    }
     if (method === 'POST' && path === '/osv/querybatch') {
       const queries = (body as { queries: Array<{ package: { ecosystem: string; name: string }; version: string }> }).queries;
       return [200, {
@@ -228,6 +249,7 @@ export class FakeGitHub {
     }
     if (method === 'POST' && rest === 'actions/workflows/spar.yml/dispatches') {
       if (!repo.files['.github/workflows/spar.yml']) return notFound;
+      if (this.releases.some((r) => r.repo === repo.full_name && r.tag_name === body.ref && r.workflow === false)) return [422, { message: "Workflow does not have 'workflow_dispatch' trigger" }];
       this.dispatches.push({ repo: repo.full_name, ref: body.ref });
       return [204];
     }
@@ -239,6 +261,11 @@ export class FakeGitHub {
     if (method === 'GET' && (m = rest.match(/^actions\/artifacts\/(\d+)\/zip$/))) {
       // Like GitHub: a redirect to short-lived blob storage.
       return [302, undefined, { location: `${this.url}/blob/${m[1]}` }];
+    }
+    if (method === 'GET' && rest === 'releases') return [200, this.releases.filter((r) => r.repo === repo.full_name).map(({ sha: _, workflow: __, ...r }) => ({ draft: false, prerelease: false, ...r }))];
+    if (method === 'GET' && (m = rest.match(/^commits\/refs\/tags\/(.+)$/))) {
+      const release = this.releases.find((r) => r.repo === repo.full_name && r.tag_name === decodeURIComponent(m![1]));
+      return release ? [200, { sha: release.sha }] : [422, { message: 'No commit found for SHA' }];
     }
     if (method === 'GET' && rest === 'pulls') {
       const [owner, head] = url.searchParams.get('head')!.split(':');

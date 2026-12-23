@@ -21,6 +21,7 @@ const vulnSchema = z.object({
   modified: z.string(),
   aliases: z.array(z.string()).optional(),
   summary: z.string().optional(),
+  details: z.string().optional(),
   published: z.string().optional(),
   withdrawn: z.string().optional(),
   severity: z.array(z.object({ type: z.string(), score: z.string() })).optional(),
@@ -89,6 +90,18 @@ export class OsvService {
   /** Assets with an inventory, for the daily match. */
   assetsWithInventory(): number[] {
     return this.db.selectDistinct({ id: packages.assetId }).from(packages).all().map((r) => r.id);
+  }
+
+  /** The advisories' own words, longest first: one for the same vulnerability often says more than another. Null if there are none. */
+  async textOf(ids: string[]): Promise<string | null> {
+    if (!this.enabled) return null;
+    const found = await Promise.allSettled(ids.slice(0, 4).map((id) => this.get(`/vulns/${encodeURIComponent(id)}`)));
+    const texts = found
+      .flatMap((r) => (r.status === 'fulfilled' ? [vulnSchema.parse(r.value)] : []))
+      .map((v) => [v.summary, v.details].filter(Boolean).join('\n\n'))
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length);
+    return texts[0] ?? null;
   }
 
   fail(e: unknown) {
@@ -208,6 +221,7 @@ export function mergeAliases(found: Advisory[]): Advisory[][] {
 const RATED: Record<string, Severity> = { critical: 'critical', high: 'high', moderate: 'medium', medium: 'medium', low: 'low' };
 
 function severityOf(group: Advisory[]): { severity: Severity; rated: boolean } {
+  if (group.some((a) => a.id.startsWith('MAL-'))) return { severity: 'critical', rated: true }; // the package itself is malware
   for (const a of group) if (a.data.ratedSeverity && RATED[a.data.ratedSeverity]) return { severity: RATED[a.data.ratedSeverity], rated: true };
   for (const a of group) {
     const score = a.data.cvssV3 ? cvss3Score(a.data.cvssV3) : null;
@@ -232,6 +246,7 @@ function toFinding(p: InventoryPackage, ecosystem: string, group: Advisory[]): N
     advisories: group.map((a) => a.id),
     published: group.map((a) => a.data.published).filter(Boolean).sort()[0] ?? null,
     direct: p.direct,
+    ...(p.dev ? { dev: true } : {}),
     ...(rated ? {} : { severityNote: 'Not rated by its advisories: shown as medium.' }),
   };
   return {

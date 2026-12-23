@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
 import { isTimeZone } from './github/schedule.js';
 
@@ -39,9 +39,12 @@ const schema = z.object({
   SPAR_KEV_URL: z.url().default('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json'),
   SPAR_EPSS_URL: z.url().default('https://api.first.org/data/v1/epss'),
   SPAR_OSV_URL: z.url().default('https://api.osv.dev/v1').transform(withoutTrailingSlash),
+  SPAR_DEPS_DEV_URL: z.url().default('https://api.deps.dev').transform(withoutTrailingSlash),
   SPAR_EOL_URL: z.url().default('https://endoflife.date/api/v1').transform(withoutTrailingSlash),
+  SPAR_ANTHROPIC_URL: z.url().default('https://api.anthropic.com').transform(withoutTrailingSlash),
   SPAR_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(30).default(300),
   SPAR_SCANNER_BIN: z.string().default('spar-scan'),
+  SPAR_NUCLEI_BIN: z.string().optional(),
   SPAR_DOMAIN_CHECK_HOURS: z.coerce.number().min(0).default(24),
   SPAR_DNS_SERVER: z.string().optional(),
   SPAR_DOMAINS_ALLOW_PRIVATE: z.enum(['on', 'off']).default('off'),
@@ -68,13 +71,18 @@ export interface Config {
    */
   pollIntervalMs: number;
   /**
-   * Exploitability data (CISA KEV, FIRST EPSS), end-of-life dates (endoflife.date) and advisories (OSV) need
-   * internet access. Off: findings are ranked by severity only, hosts get no end-of-life findings, and
-   * dependencies are matched only by trivy, at scan time.
+   * Exploitability data (CISA KEV, FIRST EPSS), end-of-life dates (endoflife.date), advisories (OSV) and licenses
+   * (deps.dev) need internet access. Off: findings are ranked by severity only, hosts get no end-of-life
+   * findings, dependencies are matched only by trivy, at scan time, and licenses come from lockfiles only.
    */
-  vulnerabilityIntel: { kevUrl: string; epssUrl: string; eolUrl: string; osvUrl: string } | null;
+  vulnerabilityIntel: { kevUrl: string; epssUrl: string; eolUrl: string; osvUrl: string; depsDevUrl: string } | null;
+  /** Where explanations are written, with the key from Settings. Only called when there is one. */
+  anthropicUrl: string;
   /** The site scanner built from scanner/ (in the image: /usr/local/bin/spar-scan). */
   scannerBin: string;
+  /** Runs pentests. Null: spar downloads it into nucleiDir, beside the database, for the first one. */
+  nucleiBin: string | null;
+  nucleiDir: string;
   /** How often each verified domain is checked (SPAR_DOMAIN_CHECK_HOURS, default 24); 0 checks only on request. */
   domainCheckIntervalMs: number;
   /**
@@ -110,8 +118,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     actionRef: e.SPAR_ACTION_REF,
     timeZone: e.SPAR_TIMEZONE,
     pollIntervalMs: e.SPAR_POLL_INTERVAL_SECONDS * 1000,
-    vulnerabilityIntel: e.SPAR_VULNERABILITY_INTEL === 'on' ? { kevUrl: e.SPAR_KEV_URL, epssUrl: e.SPAR_EPSS_URL, eolUrl: e.SPAR_EOL_URL, osvUrl: e.SPAR_OSV_URL } : null,
+    vulnerabilityIntel: e.SPAR_VULNERABILITY_INTEL === 'on' ? { kevUrl: e.SPAR_KEV_URL, epssUrl: e.SPAR_EPSS_URL, eolUrl: e.SPAR_EOL_URL, osvUrl: e.SPAR_OSV_URL, depsDevUrl: e.SPAR_DEPS_DEV_URL } : null,
+    anthropicUrl: e.SPAR_ANTHROPIC_URL,
     scannerBin: e.SPAR_SCANNER_BIN,
+    nucleiBin: e.SPAR_NUCLEI_BIN ?? null,
+    nucleiDir: resolve(dirname(e.DATABASE_PATH), 'nuclei'),
     domainCheckIntervalMs: e.SPAR_DOMAIN_CHECK_HOURS * 60 * 60 * 1000,
     dnsServer: e.SPAR_DNS_SERVER,
     domainsAllowPrivate: e.SPAR_DOMAINS_ALLOW_PRIVATE === 'on',

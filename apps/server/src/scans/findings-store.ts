@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { eq, inArray } from 'drizzle-orm';
 import { DB, type Db } from '../db/db.module.js';
 import { assetSources, findings, packages } from '../db/schema.js';
+import { ignoredBy, ruleFinder } from './ignore-rules.js';
 import type { ScanResults } from './results.js';
 
 /**
@@ -15,13 +16,18 @@ export class FindingsStore {
   /**
    * Updates an asset's findings from one complete look at it, in one transaction: new findings open, known
    * ones are refreshed (and reopened if they had been fixed), and open findings a completed tool no longer
-   * reports are marked fixed. Ignored findings stay ignored. A package inventory, if the results carry one,
+   * reports are marked fixed. Ignored findings stay ignored, except that "not affected" is
+   * a claim about one version: when the package's version changes, the finding opens again. What an
+   * ignore rule covers is ignored from the start. A package inventory, if the results carry one,
    * replaces the asset's.
+   *
+   * "Marked fixed" is a claim this look settles: gone confirms it, still there reopens the finding. Only a look
+   * from after the claim can: not an older scan arriving late, nor `rematch`, the same packages held against newer advisories.
    *
    * New findings are baseline when their source (tool, check, agent area) has never completed on this asset
    * before: a first scan, or a newly added check, describes the asset as it is, and is not news to alert on.
    */
-  apply(assetId: number, results: ScanResults, at: Date, runId: number | null): Applied {
+  apply(assetId: number, results: ScanResults, at: Date, runId: number | null, { rematch = false } = {}): Applied {
     return this.db.transaction((tx) => {
       const completedBefore = new Set(tx.select({ source: assetSources.source }).from(assetSources).where(eq(assetSources.assetId, assetId)).all().map((s) => s.source));
       const baseline: string[] = [];
@@ -31,6 +37,8 @@ export class FindingsStore {
             id: findings.id,
             fingerprint: findings.fingerprint,
             status: findings.status,
+            justification: findings.justification,
+            markedFixedAt: findings.markedFixedAt,
             tool: findings.tool,
             issueKey: findings.issueKey,
             title: findings.title,
@@ -44,6 +52,8 @@ export class FindingsStore {
           .all()
           .map((f) => [f.fingerprint, f]),
       );
+      const canSettle = (f: { markedFixedAt: Date | null }) => !f.markedFixedAt || (!rematch && at > f.markedFixedAt);
+      const ruleFor = ruleFinder(tx, assetId);
       const newCves = new Set<string>();
       const unchanged: number[] = [];
       for (const f of results.findings) {
@@ -61,15 +71,16 @@ export class FindingsStore {
           vulnerabilityId: f.vulnerabilityId,
         };
         if (!known) {
+          const rule = ruleFor(f);
           tx.insert(findings)
-            .values({ ...f, assetId, status: 'open', firstSeenRunId: runId, firstSeenAt: at, lastSeenRunId: runId, lastSeenAt: at })
+            .values({ ...f, assetId, status: 'open', firstSeenRunId: runId, firstSeenAt: at, lastSeenRunId: runId, lastSeenAt: at, ...(rule && ignoredBy(rule)) })
             .run();
           if (f.vulnerabilityId) newCves.add(f.vulnerabilityId);
           if (!completedBefore.has(f.tool)) baseline.push(f.fingerprint);
           continue;
         }
         const same =
-          known.status !== 'fixed' &&
+          (known.status !== 'fixed' || !canSettle(known)) &&
           known.tool === content.tool &&
           known.issueKey === content.issueKey &&
           known.title === content.title &&
@@ -80,12 +91,15 @@ export class FindingsStore {
         if (same) {
           unchanged.push(known.id); // only "last seen" moves: batched below
         } else {
+          const back = known.status === 'fixed' && canSettle(known);
+          const rule = back && ruleFor(f);
           tx.update(findings)
             .set({
               ...content,
               lastSeenRunId: runId,
               lastSeenAt: at,
-              ...(known.status === 'fixed' ? { status: 'open' as const, fixedAt: null } : {}),
+              ...(back ? { status: 'open' as const, fixedAt: null, reopenedAt: at, ...(rule && ignoredBy(rule)) } : {}),
+              ...(known.status === 'ignored' && known.justification && known.details.installedVersion !== f.details.installedVersion ? { status: 'open' as const, ignoredAt: null } : {}),
             })
             .where(eq(findings.id, known.id))
             .run();
@@ -101,7 +115,10 @@ export class FindingsStore {
       const completed = new Set<string>(results.completed);
       for (const f of existing.values()) {
         if (f.status === 'open' && completed.has(f.tool) && !seen.has(f.fingerprint)) {
-          tx.update(findings).set({ status: 'fixed', fixedAt: at }).where(eq(findings.id, f.id)).run();
+          tx.update(findings).set({ status: 'fixed', fixedAt: at, markedFixedAt: null, fixedNote: null, reopenedAt: null }).where(eq(findings.id, f.id)).run();
+        }
+        if (f.status === 'fixed' && f.markedFixedAt && canSettle(f) && completed.has(f.tool) && !seen.has(f.fingerprint)) {
+          tx.update(findings).set({ markedFixedAt: null }).where(eq(findings.id, f.id)).run();
         }
       }
       const firstRuns = results.completed.filter((s) => !completedBefore.has(s));

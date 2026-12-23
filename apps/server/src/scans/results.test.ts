@@ -61,4 +61,41 @@ describe('upgradeTarget', () => {
   it('has no target while any vulnerability is unfixed', () => {
     expect(upgradeTarget('1.0.0', ['1.0.1', null])).toBeNull();
   });
+
+  it('knows which packages are for development, how each gets in, and where it is imported', () => {
+    const p = (id: string, x: object = {}) => ({ ID: `${id}@1`, Name: id, Version: '1', Relationship: 'indirect', ...x });
+    const trivy = {
+      Results: [
+        {
+          Target: 'package-lock.json',
+          Type: 'npm',
+          Packages: [
+            p('app', { Relationship: 'direct', DependsOn: ['mid@1', 'deep@1'] }),
+            p('other', { Relationship: 'direct', DependsOn: ['mid@1'] }),
+            p('mid', { DependsOn: ['deep@1', 'loop@1'] }),
+            p('loop', { DependsOn: ['mid@1'] }),
+            p('deep'),
+            p('tool', { Relationship: 'direct', Dev: true }),
+          ],
+          Vulnerabilities: [{ VulnerabilityID: 'CVE-1', PkgName: 'tool', InstalledVersion: '1', Severity: 'HIGH' }],
+        },
+        { Target: 'composer.lock', Type: 'composer', Packages: [p('x/y')] },
+      ],
+    };
+    const usage = { schema: 1, types: ['npm'], packages: [{ type: 'npm', name: 'app', total: 30, places: [{ file: 'src/a.ts', line: 3 }] }] };
+    const r = parseArtifact(zipSync({ 'manifest.json': manifest(ok), ...empty, 'trivy.json': strToU8(JSON.stringify(trivy)), 'usage.json': strToU8(JSON.stringify(usage)) }));
+    const of = (name: string) => r.inventory!.find((x) => x.name === name)!;
+    const names = (name: string) => of(name).via?.map((path) => path.map((n) => n.name).join('>'));
+    expect(names('deep')).toEqual(['app>deep', 'other>mid>deep']);
+    expect(names('loop')).toEqual(['app>mid>loop', 'other>mid>loop']);
+    expect(of('app')).toMatchObject({ dev: false, via: null, usedIn: { total: 30, places: [{ file: 'src/a.ts', line: 3 }] } });
+    expect(of('mid').usedIn).toEqual({ total: 0, places: [] });
+    expect(of('x/y').usedIn).toBeNull(); // not looked at
+    expect(of('tool').dev).toBe(true);
+    expect(r.findings.find((f) => f.vulnerabilityId === 'CVE-1')!.details.dev).toBe(true);
+    // An older action sends no usage.json, and a broken one must not lose the scan.
+    for (const extra of [{}, { 'usage.json': strToU8('{"types":3}') }]) {
+      expect(parseArtifact(zipSync({ 'manifest.json': manifest(ok), ...empty, 'trivy.json': strToU8(JSON.stringify(trivy)), ...(extra as Record<string, Uint8Array>) })).inventory![0].usedIn).toBeNull();
+    }
+  });
 });

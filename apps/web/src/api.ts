@@ -2,6 +2,22 @@ export type SetupStatus = 'pending' | 'pr_open' | 'installed' | 'pr_closed';
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
 export type SeverityCounts = Partial<Record<Severity, number>>;
 export type FindingStatus = 'open' | 'fixed' | 'ignored';
+/** What a list shows. auto: open, but put aside by spar; `open` leaves those out. */
+export type IssueView = FindingStatus | 'auto';
+/** Why spar puts an issue aside by itself (server: auto-ignore.ts). */
+export type AutoReason = 'dev' | 'test' | 'unlikely' | 'no-fix';
+export type AutoIgnored = Partial<Record<AutoReason, number>>;
+/** Why a vulnerability does not affect us, in CycloneDX's terms; in ours in JUSTIFICATION_LABEL (issues.tsx). */
+export type Justification =
+  | 'code_not_present'
+  | 'code_not_reachable'
+  | 'requires_configuration'
+  | 'requires_dependency'
+  | 'requires_environment'
+  | 'protected_by_compiler'
+  | 'protected_at_runtime'
+  | 'protected_at_perimeter'
+  | 'protected_by_mitigating_control';
 export type AssetType = 'repository' | 'domain' | 'host' | 'image' | 'cloud_account';
 
 export interface Session {
@@ -28,30 +44,37 @@ export interface AssetSummary {
   id: number;
   type: AssetType;
   name: string;
+  /** Domains: their favicon's version; null without one. */
+  icon: string | null;
+  /** Vulnerabilities someone said do not affect it: what its VEX has to say. */
+  notAffected: number;
   openIssues: SeverityCounts;
   lastScanAt: string | null;
   repository: Pick<Repo, 'setupStatus' | 'setupPrUrl' | 'setupError' | 'active'> | null;
   domain: { verified: boolean; lastError: string | null } | null;
-  host: { reporting: boolean } | null;
+  host: { reporting: boolean; stale: boolean } | null;
 }
 
 export interface ProjectSummary {
   id: number;
   name: string;
+  licenses: LicenseRules;
   openIssues: SeverityCounts;
+  /** Has an open issue that is exploited in the wild. */
+  exploited: boolean;
   assets: AssetSummary[];
 }
 
 export interface ProjectsPage {
   total: SeverityCounts;
   projects: ProjectSummary[];
-  unassigned: { openIssues: SeverityCounts; assets: AssetSummary[] };
+  unassigned: { openIssues: SeverityCounts; exploited: boolean; assets: AssetSummary[] };
 }
 
 export interface Finding {
   id: number;
-  /** dependency, code, secret, iac: from repository scans. web, tls, dns: from checking a domain. */
-  kind: 'dependency' | 'code' | 'secret' | 'iac' | 'web' | 'tls' | 'dns' | 'host';
+  /** dependency, license, code, secret, iac: from repository scans. web, tls, dns: from checking a domain. */
+  kind: 'dependency' | 'license' | 'code' | 'secret' | 'iac' | 'web' | 'tls' | 'dns' | 'host';
   tool: string;
   ruleId: string;
   title: string;
@@ -71,15 +94,35 @@ export interface Finding {
     /** Dependencies matched against OSV: the advisories merged into this finding, and a note when none rated it. */
     advisories?: string[];
     severityNote?: string;
+    /** Pentests: the address it was found at. */
+    foundAt?: string;
     /** Domain checks: why it matters, how to fix it, and a prompt for a coding agent. */
     why?: string;
     fix?: string;
     aiPrompt?: string;
   };
   status: FindingStatus;
+  vulnerabilityId: string | null;
+  /** Someone moved it back to Open, against spar’s reasons to put it aside. */
+  keepOpen: boolean;
+  /** On an open finding: what was said about the package's previous version. */
   ignoredReason: string | null;
+  /** Ignored until then; on an open finding, that day has come. */
+  ignoredUntil: string | null;
+  /** Ignored with a rule that also covers later ones like it. */
+  ignoreRuleId: number | null;
+  /** The rule ignored it when it was found; on an open finding, until it was exploited in the wild. */
+  autoIgnored: boolean;
+  /** Set when it was marked as not affecting us. */
+  justification: Justification | null;
   firstSeenAt: string;
   fixedAt: string | null;
+  /** Someone said it is fixed; the next scan confirms it or reopens it. */
+  markedFixedAt: string | null;
+  /** How it was fixed, from whoever marked it so. */
+  fixedNote: string | null;
+  /** Open again after having been fixed, or marked so. */
+  reopenedAt: string | null;
   knownExploited: boolean;
   epss: number | null;
 }
@@ -88,6 +131,11 @@ export interface Finding {
 export interface Issue {
   key: string;
   asset: { id: number; name: string; type: AssetType };
+  projects: Array<{ id: number; name: string }>;
+  /** Set when spar put it aside. */
+  autoReason: AutoReason | null;
+  /** Appeared in the last week, and not merely with its asset's first scan. */
+  isNew: boolean;
   kind: Finding['kind'];
   severity: Severity;
   title: string;
@@ -101,9 +149,56 @@ export interface Issue {
   findings: Finding[];
 }
 
+/** How far ignoring reaches: what is there now, or later ones like it too, in the same file or the whole asset. */
+export type IgnoreScope = 'issue' | 'file' | 'asset';
+export interface Ignore {
+  reason: string;
+  scope: IgnoreScope;
+  /** Bring it back after so many days; for good without. */
+  days?: number;
+}
+
+/** Which licenses are a problem in a project (server: licenses/policy.ts). */
+export interface LicenseRules {
+  use: 'network' | 'distribution' | 'none';
+  allowed: string[];
+  denied: string[];
+}
+
+/** A GitHub release and whether spar kept its SBOM (server: db/schema.ts). */
+export interface Release {
+  id: number;
+  tag: string;
+  publishedAt: string;
+  status: 'listed' | 'pending' | 'scanning' | 'ready' | 'failed';
+  note: string | null;
+}
+
+/** One thing to do that clears issues on any number of assets: an upgrade, a setting, a key to rotate. */
+export interface Fix {
+  key: string;
+  title: string;
+  severity: Severity;
+  knownExploited: boolean;
+  assets: Issue['asset'][];
+  projects: Array<{ id: number; name: string }>;
+  /** The issues it clears, as `${asset.id}:${issue.key}`. */
+  issues: string[];
+}
+
+export interface Overview {
+  /** Fixes for critical issues and those exploited in the wild: how many, and the first few. */
+  urgent: { count: number; fixes: Array<Omit<Fix, 'issues'> & { issueCount: number }> };
+  open: number;
+  severities: SeverityCounts;
+  autoIgnored: AutoIgnored;
+  week: { new: number; fixed: number };
+  alerts: { configured: boolean; declined: boolean; lastError: string | null };
+}
+
 export interface AssetPage {
   asset: { id: number; type: AssetType; name: string; projects: Array<{ id: number; name: string }> };
-  repository: { id: number; fullName: string; defaultBranch: string; setupStatus: SetupStatus; setupPrUrl: string | null; active: boolean } | null;
+  repository: { id: number; fullName: string; defaultBranch: string; setupStatus: SetupStatus; setupPrUrl: string | null; setupError: string | null; active: boolean } | null;
   domain: {
     hostname: string;
     verified: boolean;
@@ -124,6 +219,91 @@ export interface AssetPage {
   pullRequests: Array<{ number: number; url: string; newCount: number; fixedCount: number; updatedAt: string }>;
   intelError: string | null;
   issues: Issue[];
+  autoIgnored: AutoIgnored;
+}
+
+export interface Explained {
+  explanation: { headline: string; what: string; affected: string; fix: string } | null;
+  /** The advisory's own text, as markdown. */
+  advisory: string | null;
+  missing: 'key' | 'advisory' | 'failed' | null;
+  error?: string;
+}
+
+/** How a package gets into a repository, and where the code imports it or what brings it in. */
+export interface Usage {
+  direct: boolean;
+  dev: boolean;
+  via: Array<Array<{ name: string; version: string }>>;
+  /** By package name; missing where spar did not look. */
+  usedIn: Record<string, { total: number; places: Array<{ file: string; line: number }> }>;
+  /** Where the files are on GitHub. */
+  source: string | null;
+}
+
+export interface OpenSourcePackage {
+  name: string;
+  version: string;
+  license: string;
+  url: string;
+  /** The license in full, when the package comes with it. */
+  text: string | null;
+}
+
+export type PentestStatus = 'queued' | 'running' | 'done' | 'stopped' | 'failed';
+
+export interface PentestResult {
+  key: string;
+  template: string;
+  title: string;
+  severity: Severity;
+  at: string;
+  found: string[];
+  description: string | null;
+  impact: string | null;
+  fix: string | null;
+  references: string[];
+  cves: string[];
+  cwes: string[];
+  cvss: number | null;
+  /** The request as a curl command. */
+  request: string | null;
+}
+
+export interface Pentest {
+  id: number;
+  assetId: number;
+  hostname: string;
+  status: PentestStatus;
+  error: string | null;
+  startedBy: string;
+  requestedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  percent: number;
+  requests: number;
+  /** How many tests it ran; null until it knows. */
+  templates: number | null;
+  templatesVersion: string | null;
+  results: PentestResult[] | null;
+}
+
+/** A package in one of a repository's lockfiles. */
+export interface Package {
+  id: number;
+  /** trivy's package type: npm, pip, gomod… */
+  type: string;
+  /** The lockfile or manifest it is in. */
+  target: string;
+  name: string;
+  version: string;
+  direct: boolean;
+  /** Only used to build or test: not in the SBOM. */
+  dev: boolean;
+  /** Null: not known. */
+  licenses: string[] | null;
+  /** What the license can ask of your own code: when used over a network (AGPL), or when distributed (GPL). */
+  copyleft: 'network' | 'distribution' | null;
 }
 
 export interface MaintenanceWindow {
@@ -206,7 +386,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
-export type ProjectRef = number | 'unassigned';
+/** A project, the assets in none, or every asset (the issue queue). */
+export type ProjectRef = number | 'unassigned' | 'all';
 
 export const api = {
   session: () => call<Session>('GET', '/api/session'),
@@ -217,17 +398,32 @@ export const api = {
   projects: () => call<ProjectsPage>('GET', '/api/projects'),
   createProject: (name: string) => call<{ id: number; name: string }>('POST', '/api/projects', { name }),
   renameProject: (id: number, name: string) => call('PATCH', `/api/projects/${id}`, { name }),
+  setLicenses: (id: number, rules: LicenseRules) => call('PUT', `/api/projects/${id}/licenses`, rules),
   deleteProject: (id: number) => call('DELETE', `/api/projects/${id}`),
   addToProject: (projectId: number, assetId: number) => call('PUT', `/api/projects/${projectId}/assets/${assetId}`),
   removeFromProject: (projectId: number, assetId: number) => call('DELETE', `/api/projects/${projectId}/assets/${assetId}`),
-  projectIssues: (project: ProjectRef, status: FindingStatus) =>
-    call<{ project: { id: number; name: string } | null; issues: Issue[] }>('GET', `/api/projects/${project}/issues?status=${status}`),
+  openSource: () => call<OpenSourcePackage[]>('GET', '/api/open-source'),
+  pentests: () => call<{ pentests: Array<Omit<Pentest, 'results'> & { counts: SeverityCounts }>; domains: Array<{ assetId: number; hostname: string }> }>('GET', '/api/pentests'),
+  pentest: (id: number) => call<Pentest>('GET', `/api/pentests/${id}`),
+  startPentest: (assetId: number) => call<{ id: number }>('POST', '/api/pentests', { assetId }),
+  stopPentest: (id: number) => call<void>('POST', `/api/pentests/${id}/stop`, {}),
+  /** What a vulnerability means. Slow the first time: Claude writes it then. */
+  explain: (findingId: number) => call<Explained>('POST', `/api/findings/${findingId}/explain`, {}),
+  usage: (assetId: number, name: string, version: string, file: string) => call<Usage | null>('GET', `/api/assets/${assetId}/usage?${new URLSearchParams({ package: name, version, file })}`),
+  projectIssues: (project: ProjectRef, status: IssueView) =>
+    call<{ project: { id: number; name: string } | null; issues: Issue[]; fixes: Fix[]; autoIgnored: AutoIgnored }>('GET', `/api/projects/${project}/issues?status=${status}`),
+  overview: () => call<Overview>('GET', '/api/overview'),
 
-  asset: (id: number, status: FindingStatus) => call<AssetPage>('GET', `/api/assets/${id}?status=${status}`),
+  asset: (id: number, status: IssueView) => call<AssetPage>('GET', `/api/assets/${id}?status=${status}`),
+  packages: (assetId: number) => call<Package[]>('GET', `/api/assets/${assetId}/packages`),
   scanAsset: (id: number) => call('POST', `/api/assets/${id}/scan`),
   /** Acts on a whole issue: every finding in it (a package's CVEs share one decision). */
-  ignoreIssue: (assetId: number, key: string, reason: string) => call('POST', `/api/assets/${assetId}/issues/ignore`, { key, reason }),
-  reopenIssue: (assetId: number, key: string) => call('POST', `/api/assets/${assetId}/issues/reopen`, { key }),
+  releases: (assetId: number) => call<Release[]>('GET', `/api/assets/${assetId}/releases`),
+  scanRelease: (assetId: number, id: number) => call('POST', `/api/assets/${assetId}/releases/${id}/scan`),
+  /** One decision about many issues, on any assets. */
+  decide: (issues: Array<{ assetId: number; key: string }>, decision: ({ action: 'ignore' } & Ignore) | { action: 'fixed'; note?: string } | { action: 'reopen'; findings?: number[] } | { action: 'keep'; keep: boolean }) => call<{ changed: number }>('POST', '/api/issues', { issues, ...decision }),
+  /** The vulnerabilities given do not affect us, and why: goes in the VEX. */
+  notAffected: (assetId: number, key: string, body: { reason: string; justification: Justification; findings: number[] }) => call('POST', `/api/assets/${assetId}/issues/ignore`, { key, ...body }),
 
   addDomain: (hostname: string, projectId?: number) => call<{ id: number }>('POST', '/api/domains', { hostname, projectId }),
   verifyDomain: (assetId: number) => call<{ verified: boolean; found: string[] }>('POST', `/api/domains/${assetId}/verify`),
@@ -248,6 +444,7 @@ export const api = {
 
   settings: () => call<{ claudeKey: ClaudeKeyStatus; alerts: AlertsStatus }>('GET', '/api/settings'),
   setAlertWebhook: (url: string) => call('PUT', '/api/settings/alert-webhook', { url }),
+  declineAlerts: () => call('POST', '/api/settings/alert-webhook/decline'),
   removeAlertWebhook: () => call('DELETE', '/api/settings/alert-webhook'),
   testAlertWebhook: () => call('POST', '/api/settings/alert-webhook/test'),
   setClaudeKey: (key: string) => call<{ claudeKey: ClaudeKeyStatus }>('PUT', '/api/settings/claude-key', { key }),

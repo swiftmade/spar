@@ -3,12 +3,13 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { CONFIG, type Config } from '../config.js';
 import { parseBody } from '../validation.js';
-import { AuthService, SESSION_COOKIE, type SessionUser } from './auth.service.js';
+import { AuthService, normalizeEmail, SESSION_COOKIE, type SessionUser } from './auth.service.js';
 import { cookieOptions } from './cookies.js';
 import { CurrentUser, Public } from './session.guard.js';
 
 const credentials = z.object({
-  email: z.email().transform((e) => e.toLowerCase()),
+  // Normalize before validating, so ' Admin@Acme.dev ' is accepted and stored as 'admin@acme.dev'.
+  email: z.string().transform(normalizeEmail).pipe(z.email()),
   password: z.string().min(1).max(200),
 });
 const setupBody = credentials.extend({

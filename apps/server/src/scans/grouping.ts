@@ -46,7 +46,7 @@ export function describeIssue(group: IssueMember[]) {
   const installed = (first.details.installedVersion as string | null | undefined) ?? null;
   return {
     severity,
-    title: `${pkg}${installed ? ` ${installed}` : ''}: ${group.length === 1 ? first.title : `${group.length} known vulnerabilities`}`,
+    title: `${pkg}${installed ? ` ${installed}` : ''}: ${group.length === 1 ? withoutPackagePrefix(first.title, pkg, first.details.binaries) : `${group.length} known vulnerabilities`}`,
     package: pkg,
     installed,
     upgradeTo: upgradeTarget(installed, group.map((f) => f.details.fixedVersion as string | null)),
@@ -88,5 +88,24 @@ export function upgradeTarget(installed: string | null, fixedVersions: Array<str
     }
     if (compareVersions(next, target) === 0) return target;
     target = next;
+  }
+}
+
+/**
+ * An advisory title without the package names it starts with, since the issue title already leads with the
+ * package: OS advisories read "dpkg: dpkg: Arbitrary file…" or "shadow-utils: LPE…" for the shadow package.
+ */
+export function withoutPackagePrefix(title: string, pkg: string, binaries?: unknown): string {
+  const names = new Set([pkg, ...(Array.isArray(binaries) ? binaries : [])].map((n) => String(n).toLowerCase()));
+  let t = title;
+  for (;;) {
+    const m = /^([\w.+-]+):\s+/.exec(t);
+    if (!m) return t;
+    const word = m[1].toLowerCase();
+    const rest = t.slice(m[0].length);
+    const repeated = rest.toLowerCase().startsWith(`${word}:`);
+    if (!names.has(word) && !word.startsWith(`${pkg.toLowerCase()}-`) && !repeated) return t;
+    if (!rest.trim()) return t;
+    t = rest;
   }
 }

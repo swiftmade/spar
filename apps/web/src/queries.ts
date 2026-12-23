@@ -1,5 +1,5 @@
 import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type FindingStatus, type ProjectRef } from './api';
+import { api, type IssueView, type ProjectRef, type ProjectsPage } from './api';
 
 /**
  * Server state lives in TanStack Query: one cache, one set of keys. Reads are `useQuery`; writes are
@@ -18,10 +18,14 @@ export const queryClient = new QueryClient({
 export const keys = {
   session: ['session'] as const,
   projects: ['projects'] as const,
-  projectIssues: (project: ProjectRef, status: FindingStatus) => ['projects', project, 'issues', status] as const,
-  asset: (id: number, status: FindingStatus) => ['assets', id, status] as const,
+  /** Under projects, so whatever changes findings refreshes it. */
+  overview: ['projects', 'overview'] as const,
+  projectIssues: (project: ProjectRef, status: IssueView) => ['projects', project, 'issues', status] as const,
+  asset: (id: number, status: IssueView) => ['assets', id, status] as const,
+  packages: (id: number) => ['assets', id, 'packages'] as const,
   github: ['github'] as const,
   settings: ['settings'] as const,
+  pentests: ['pentests'] as const,
 };
 
 export const useSession = () => useQuery({ queryKey: keys.session, queryFn: api.session, staleTime: Infinity });
@@ -31,11 +35,26 @@ type Interval<T> = number | false | ((query: { state: { data: T | undefined } })
 export const useProjects = (refetchInterval?: Interval<Awaited<ReturnType<typeof api.projects>>>) =>
   useQuery({ queryKey: keys.projects, queryFn: api.projects, refetchInterval });
 
-export const useProjectIssues = (project: ProjectRef, status: FindingStatus) =>
+/** An asset can be in several projects; here each is once. */
+export const distinctAssets = (page: ProjectsPage) => [...new Map([...page.unassigned.assets, ...page.projects.flatMap((p) => p.assets)].map((a) => [a.id, a])).values()];
+
+export const useProjectIssues = (project: ProjectRef, status: IssueView) =>
   useQuery({ queryKey: keys.projectIssues(project, status), queryFn: () => api.projectIssues(project, status) });
 
-export const useAsset = (id: number, status: FindingStatus) =>
+export const useOverview = () => useQuery({ queryKey: keys.overview, queryFn: api.overview });
+
+export const useAsset = (id: number, status: IssueView) =>
   useQuery({ queryKey: keys.asset(id, status), queryFn: () => api.asset(id, status) });
+
+export const usePackages = (assetId: number) => useQuery({ queryKey: keys.packages(assetId), queryFn: () => api.packages(assetId) });
+
+/** Looked at again while a scan runs: it takes minutes, in CI. */
+export const useReleases = (assetId: number) =>
+  useQuery({
+    queryKey: ['assets', assetId, 'releases'],
+    queryFn: () => api.releases(assetId),
+    refetchInterval: (query) => (query.state.data?.some((r) => r.status === 'scanning' || r.status === 'pending') ? 20_000 : false),
+  });
 
 export const useGitHub = (refetchInterval?: Interval<Awaited<ReturnType<typeof api.github>>>) =>
   useQuery({ queryKey: keys.github, queryFn: api.github, refetchInterval });
@@ -48,7 +67,7 @@ export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: ap
  */
 export function useAction<TArgs = void, TResult = unknown>(
   fn: (args: TArgs) => Promise<TResult>,
-  invalidate: 'findings' | 'github' | 'settings' | 'session' = 'findings',
+  invalidate: 'findings' | 'github' | 'settings' | 'session' | 'pentests' = 'findings',
 ) {
   const client = useQueryClient();
   return useMutation({
@@ -57,8 +76,9 @@ export function useAction<TArgs = void, TResult = unknown>(
       const groups: Record<typeof invalidate, ReadonlyArray<readonly string[]>> = {
         findings: [keys.projects, ['assets']],
         github: [keys.github, keys.projects, ['assets']],
-        settings: [keys.settings],
+        settings: [keys.settings, keys.overview],
         session: [keys.session],
+        pentests: [keys.pentests],
       };
       await Promise.all(groups[invalidate].map((queryKey) => client.invalidateQueries({ queryKey })));
     },

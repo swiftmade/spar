@@ -56,6 +56,13 @@ export class SettingsController {
     this.settings.removeAlertWebhook();
   }
 
+  /** "No alerts, thanks": the overview stops suggesting them. Setting a webhook later still works. */
+  @Post('alert-webhook/decline')
+  @HttpCode(204)
+  declineAlerts() {
+    this.settings.declineAlerts();
+  }
+
   @Post('alert-webhook/test')
   @HttpCode(204)
   async testAlertWebhook() {

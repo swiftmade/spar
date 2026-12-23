@@ -1,8 +1,8 @@
 import { BadRequestException, Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
-import { and, eq, inArray, max, ne } from 'drizzle-orm';
+import { and, eq, inArray, max, notInArray } from 'drizzle-orm';
 import { CONFIG, type Config } from '../config.js';
 import { DB, type Db } from '../db/db.module.js';
-import { findings, type Repository, repositories, scanRuns } from '../db/schema.js';
+import { OTHER_EVENTS, type Repository, repositories, scanRuns } from '../db/schema.js';
 import { orNull } from '../github/github-api.js';
 import { SerialQueue } from '../serial-queue.js';
 import { PollSchedule } from '../github/poll-schedule.js';
@@ -11,6 +11,8 @@ import { WORKFLOW_FILE } from '../github/setup-pr.js';
 import { type PrRun, ReviewService } from '../reviews/review.service.js';
 import { AlertsService } from '../alerts/alerts.service.js';
 import { OsvService } from '../advisories/osv.service.js';
+import { LicensesService } from '../licenses/licenses.service.js';
+import { ReleasesService } from '../releases/releases.service.js';
 import { FindingsStore } from './findings-store.js';
 import { IntelService } from './intel.service.js';
 import { parseArtifact, type ScanResults } from './results.js';
@@ -46,7 +48,9 @@ export class ScanService implements OnApplicationBootstrap, OnApplicationShutdow
     private readonly reviews: ReviewService,
     private readonly store: FindingsStore,
     private readonly osv: OsvService,
+    private readonly licenses: LicensesService,
     private readonly alerts: AlertsService,
+    private readonly releases: ReleasesService,
   ) {}
 
   onApplicationBootstrap() {
@@ -121,27 +125,30 @@ export class ScanService implements OnApplicationBootstrap, OnApplicationShutdow
       if (runs.length < 50 || known.size > 0) break;
     }
     for (const run of fresh.sort((a, b) => a.id - b.id)) await this.ingest(repo, run, auth);
+    if (repo.active) await this.releases.look(repo, auth);
   }
 
   private async ingest(repo: Repository, run: GhRun, auth: string): Promise<void> {
     const record = (status: (typeof scanRuns.$inferInsert)['status'], note: string | null, findingCount: number | null = null) => {
+      if (release && status !== 'ingested') this.releases.fail(release, note ?? 'The scan failed.');
       const values = { status, note, findingCount, attempt: run.run_attempt ?? 1, completedAt: new Date(run.updated_at) };
       this.db
         .insert(scanRuns)
-        .values({ id: run.id, assetId: repo.assetId, event: run.event, branch: run.head_branch, headSha: run.head_sha, htmlUrl: run.html_url, ...values })
+        .values({ id: run.id, assetId: repo.assetId, event: release ? 'release' : run.event, branch: run.head_branch, headSha: run.head_sha, htmlUrl: run.html_url, ...values })
         .onConflictDoUpdate({ target: scanRuns.id, set: values })
         .run();
     };
 
     const pullRequest = run.event === 'pull_request';
-    if (!pullRequest) {
+    const release = run.event === 'workflow_dispatch' && run.head_branch !== repo.defaultBranch ? this.releases.awaiting(repo.assetId, run.head_branch) : undefined;
+    if (!pullRequest && !release) {
       if (run.head_branch !== repo.defaultBranch || !BRANCH_EVENTS.has(run.event)) {
         return void record('skipped', 'Only scans of the default branch and of pull requests are used.');
       }
       const newest = this.db
         .select({ id: max(scanRuns.id) })
         .from(scanRuns)
-        .where(and(eq(scanRuns.assetId, repo.assetId), eq(scanRuns.status, 'ingested'), ne(scanRuns.event, 'pull_request')))
+        .where(and(eq(scanRuns.assetId, repo.assetId), eq(scanRuns.status, 'ingested'), notInArray(scanRuns.event, OTHER_EVENTS)))
         .get()?.id;
       if (newest && run.id < newest) return void record('skipped', 'A newer scan was already applied.');
     }
@@ -163,8 +170,10 @@ export class ScanService implements OnApplicationBootstrap, OnApplicationShutdow
       return void record('failed', `spar could not read the results: ${(e as Error).message}`);
     }
 
+    if (release) return void record('ingested', await this.releases.keep(repo, release, run.head_sha, results));
+
     // Dependencies matched the same way on PRs and the default branch, so a PR review compares like with like.
-    results = await this.osv.resolve(results);
+    results = await this.licenses.resolve(await this.osv.resolve(results), repo.assetId);
     if (pullRequest) {
       // A PR scan reviews the PR; only default-branch scans change the repository's findings.
       return void record('ingested', await this.reviews.review(repo, run, results, auth), results.findings.length);

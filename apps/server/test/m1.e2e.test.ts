@@ -83,7 +83,7 @@ describe('M1: deploy, set up, connect GitHub, open setup PRs', () => {
     });
 
     it('creates the admin once, and logs them in', async () => {
-      const res = await json('post', '/api/setup', { token: SETUP_TOKEN, email: 'Admin@Acme.dev', password: PASSWORD });
+      const res = await json('post', '/api/setup', { token: SETUP_TOKEN, email: '  Admin@Acme.dev ', password: PASSWORD });
       expect(res.status).toBe(201);
       expect(res.body.user.email).toBe('admin@acme.dev');
       expect((await agent.get('/api/session')).body).toMatchObject({ setupRequired: false, user: { email: 'admin@acme.dev' } });
@@ -94,7 +94,7 @@ describe('M1: deploy, set up, connect GitHub, open setup PRs', () => {
       await json('post', '/api/logout').expect(204);
       await agent.get('/api/github').expect(401);
       await json('post', '/api/login', { email: 'admin@acme.dev', password: 'wrong password' }).expect(401);
-      await json('post', '/api/login', { email: 'admin@acme.dev', password: PASSWORD }).expect(201);
+      await json('post', '/api/login', { email: ' ADMIN@acme.dev  ', password: PASSWORD }).expect(201);
       await agent.get('/api/github').expect(200);
     });
 
@@ -107,6 +107,8 @@ describe('M1: deploy, set up, connect GitHub, open setup PRs', () => {
         request(app.getHttpServer()).post('/api/login').send({ email: 'guess@acme.dev', password });
       for (let i = 0; i < 10; i++) await attempt('wrong').expect(401);
       await attempt('wrong').expect(429);
+      // Case and spaces do not get around the lockout.
+      await request(app.getHttpServer()).post('/api/login').send({ email: ' Guess@ACME.dev ', password: 'wrong' }).expect(429);
     });
 
     it('counts parallel guesses too', async () => {

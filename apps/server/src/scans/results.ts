@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { unzipSync } from 'fflate';
 import { z } from 'zod';
-import type { FindingKind, Severity } from '../db/schema.js';
+import type { FindingKind, PackageUse, Severity } from '../db/schema.js';
 import { issueKeyFor } from './grouping.js';
 
 /**
@@ -44,6 +44,12 @@ export interface InventoryPackage {
   name: string;
   version: string;
   direct: boolean;
+  /** Only used to build or test. */
+  dev?: boolean;
+  via?: Array<Array<{ name: string; version: string }>> | null;
+  usedIn?: PackageUse | null;
+  purl?: string | null;
+  licenses?: string[] | null;
 }
 
 const MAX_PACKAGES = 100_000;
@@ -65,7 +71,7 @@ const trivySchema = z.object({
         Target: z.string(),
         Type: z.string().optional(),
         Packages: z
-          .array(z.object({ Name: z.string().max(500), Version: z.string().max(200).optional(), Relationship: z.string().optional() }))
+          .array(z.object({ ID: z.string().optional(), Name: z.string().max(500), Version: z.string().max(200).optional(), Dev: z.boolean().optional(), DependsOn: z.array(z.string()).nullish(), Relationship: z.string().optional(), Identifier: z.object({ PURL: z.string().max(1000).optional() }).optional(), Licenses: z.array(z.string().max(500)).max(50).nullish() }))
           .nullish(),
         Vulnerabilities: z
           .array(
@@ -97,6 +103,13 @@ const trivySchema = z.object({
       }),
     )
     .nullish(),
+});
+
+/** Where the code imports the packages in its lockfiles: spar-action's usage.py. */
+const usageSchema = z.object({
+  /** trivy's package types it looked at: for those, a package not listed is not imported. */
+  types: z.array(z.string()),
+  packages: z.array(z.object({ type: z.string(), name: z.string(), total: z.number().int(), places: z.array(z.object({ file: z.string().max(1000), line: z.number().int() })).max(20) })),
 });
 
 const opengrepSchema = z.object({
@@ -172,7 +185,7 @@ export function parseArtifact(zip: Uint8Array): ScanResults {
       // Parsed here once: trivy's report holds both its findings and the package inventory.
       const trivy = trivySchema.parse(report);
       all.push(...trivyFindings(trivy));
-      if (trivy.Results?.some((r) => r.Packages)) inventory = inventoryOf(trivy);
+      if (trivy.Results?.some((r) => r.Packages)) inventory = inventoryOf(trivy, usageSchema.safeParse(read('usage.json')).data);
     } else {
       all.push(...PARSERS[tool](report));
     }
@@ -181,18 +194,53 @@ export function parseArtifact(zip: Uint8Array): ScanResults {
   return { completed, failed, findings: mergeByFingerprint(all).map((f) => ({ ...f, issueKey: issueKeyFor(f) })), inventory };
 }
 
-function inventoryOf(report: TrivyReport): InventoryPackage[] {
+function inventoryOf(report: TrivyReport, usage?: z.infer<typeof usageSchema>): InventoryPackage[] {
   const out: InventoryPackage[] = [];
+  const looked = new Set(usage?.types);
+  const used = new Map(usage?.packages.map((u) => [`${u.type}\0${u.name}`, { total: u.total, places: u.places }]));
   for (const r of report.Results ?? []) {
+    const via = waysIn(r.Packages ?? []);
     for (const p of r.Packages ?? []) {
       if (!r.Type || !p.Version) continue;
-      out.push({ type: r.Type, target: r.Target, name: p.Name, version: p.Version, direct: p.Relationship === 'direct' || p.Relationship === 'root' });
+      if (p.Relationship === 'root' || p.Relationship === 'workspace') continue; // the project itself, not something it uses
+      out.push({ type: r.Type, target: r.Target, name: p.Name, version: p.Version, direct: p.Relationship === 'direct', purl: p.Identifier?.PURL ?? null, licenses: p.Licenses?.length ? p.Licenses : null, dev: p.Dev ?? false, via: (p.ID && via.get(p.ID)) || null, usedIn: looked.has(r.Type) ? (used.get(`${r.Type}\0${p.Name}`) ?? { total: 0, places: [] }) : null });
     }
   }
   if (out.length > MAX_PACKAGES) throw new Error(`The results list more than ${MAX_PACKAGES} packages.`);
   return out;
 }
 
+const WAYS = 3;
+
+/**
+ * How each package that is not asked for gets in: the shortest paths from up to three different direct
+ * dependencies. One walk outwards from all of them, entering no package more than three times.
+ */
+function waysIn(list: TrivyPackage[]): Map<string, Array<Array<{ name: string; version: string }>>> {
+  const byId = new Map(list.flatMap((p) => (p.ID ? [[p.ID, p]] : [])));
+  interface Step { pkg: TrivyPackage; root: string; from: Step | null }
+  let edge: Step[] = [...byId].filter(([, p]) => p.Relationship === 'direct').map(([id, pkg]) => ({ pkg, root: id, from: null }));
+  const reached = new Map<string, Step[]>();
+  while (edge.length) {
+    const next: Step[] = [];
+    for (const step of edge) {
+      for (const id of step.pkg.DependsOn ?? []) {
+        const pkg = byId.get(id);
+        if (!pkg || pkg.Relationship === 'direct') continue;
+        const steps = reached.get(id) ?? [];
+        if (steps.length >= WAYS || steps.some((s) => s.root === step.root)) continue;
+        const entered = { pkg, root: step.root, from: step };
+        reached.set(id, [...steps, entered]);
+        next.push(entered);
+      }
+    }
+    edge = next;
+  }
+  const path = (s: Step): Array<{ name: string; version: string }> => [...(s.from ? path(s.from) : []), { name: s.pkg.Name, version: s.pkg.Version ?? '' }];
+  return new Map([...reached].map(([id, steps]) => [id, steps.map(path)]));
+}
+
+type TrivyPackage = NonNullable<NonNullable<TrivyReport['Results']>[number]['Packages']>[number];
 type TrivyReport = z.infer<typeof trivySchema>;
 
 type Parsed = Omit<NormalizedFinding, 'issueKey'>;
@@ -200,6 +248,7 @@ type Parsed = Omit<NormalizedFinding, 'issueKey'>;
 function trivyFindings(report: TrivyReport): Parsed[] {
   const out: Parsed[] = [];
   for (const r of report.Results ?? []) {
+    const dev = new Set(r.Packages?.filter((p) => p.Dev).map((p) => `${p.Name}\0${p.Version}`));
     for (const v of r.Vulnerabilities ?? []) {
       out.push({
         // The installed version is left out on purpose: upgrading to another vulnerable version is the same problem.
@@ -219,6 +268,7 @@ function trivyFindings(report: TrivyReport): Parsed[] {
           installedVersion: v.InstalledVersion ?? null,
           fixedVersion: v.FixedVersion || null,
           url: v.PrimaryURL ?? null,
+          ...(dev.has(`${v.PkgName}\0${v.InstalledVersion}`) ? { dev: true } : {}),
         },
       });
     }

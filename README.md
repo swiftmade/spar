@@ -29,7 +29,7 @@ Render, Fly, Kubernetes or ECS.
 | `PORT` | no | Default `3000`. |
 | `SPAR_POLL_INTERVAL_SECONDS` | no | Default `300`. How often spar checks GitHub for finished scans and changes when it cannot receive webhooks. With webhooks it checks at most hourly, as a safety net. Checks are conditional requests: when nothing changed, GitHub answers "not modified", which does not count against the API rate limit. |
 | `SPAR_TIMEZONE` | no | Default `UTC`. Your team's time zone (e.g. `Europe/Amsterdam`). Weekly scans run overnight there, Monday 01:00–05:00, spread across repositories, so findings are fresh at the start of the week. GitHub runs schedules in UTC, so across a daylight-saving change the scan moves by an hour. Set it before connecting GitHub: the time is written into each repository's setup PR. |
-| `SPAR_VULNERABILITY_INTEL` | no | `on` (default) or `off`. spar ranks vulnerabilities with CISA's Known Exploited Vulnerabilities list and FIRST's EPSS scores, fetched daily from the internet. Without internet access spar works the same, ranked by severity only. |
+| `SPAR_VULNERABILITY_INTEL` | no | `on` (default) or `off`. spar ranks vulnerabilities with CISA's Known Exploited Vulnerabilities list and FIRST's EPSS scores, fetched daily from the internet. It also sends the names and versions of your packages to [OSV](https://osv.dev) for advisories and to [deps.dev](https://deps.dev) for licenses their lockfile does not state. `off` contacts none of them: vulnerabilities are ranked by severity only, and licenses come from lockfiles only. |
 | `SPAR_WEBHOOKS` | no | `on` or `off`. By default spar guesses from `SPAR_URL`: localhost, private IPs and names like `*.internal` get no webhook, and spar polls instead. |
 | `SPAR_ACTION_REF` | no | Default `swiftmade/spar-action@v1`. The action the setup PR's workflow calls. |
 
@@ -46,7 +46,7 @@ the volume must be writable by it.
 ## First run
 
 1. Open `SPAR_URL`, enter the setup token and create the admin account.
-2. Optionally add a Claude API key (used for fixes in a later release).
+2. Optionally add a Claude API key (explains vulnerabilities in plain words).
 3. **Connect GitHub.** spar creates a private GitHub App for this server through GitHub's
    [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest).
    Enter the organization that owns your repositories (or leave it empty for your personal account):
@@ -80,4 +80,4 @@ Migrations run automatically on start.
 
 ## License
 
-Apache-2.0 (to be added with the first release).
+[Apache-2.0](LICENSE). The licenses of the software inside spar are listed in Settings, and in `THIRD_PARTY_LICENSES.txt` in the image.

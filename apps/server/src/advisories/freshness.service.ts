@@ -59,7 +59,7 @@ export class FreshnessService implements OnApplicationBootstrap, OnApplicationSh
     for (const assetId of this.osv.assetsWithInventory()) {
       try {
         const results = await this.osv.rematch(assetId);
-        if (results) await this.alerts.afterApply(assetId, this.store.apply(assetId, results, new Date(), null), { deliver: false });
+        if (results) await this.alerts.afterApply(assetId, this.store.apply(assetId, results, new Date(), null, { rematch: true }), { deliver: false });
       } catch (e) {
         failed++;
         this.osv.fail(e);

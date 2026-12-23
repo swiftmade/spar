@@ -7,6 +7,8 @@ import { settings } from '../db/schema.js';
 const CLAUDE_KEY = 'claude_api_key';
 /** A Slack-compatible incoming webhook URL. It is a secret: anyone holding it can post to the channel. */
 const ALERT_WEBHOOK = 'alert_webhook_url';
+/** Someone answered "no" to setting up alerts; the overview then stops suggesting it. */
+const ALERTS_DECLINED = 'alerts_declined';
 
 /** Settings stored in the database. Secrets are encrypted with SPAR_SECRET_KEY and never sent back whole. */
 @Injectable()
@@ -22,7 +24,7 @@ export class SettingsService {
     return { configured: key !== null, last4: key ? key.slice(-4) : null };
   }
 
-  /** The decrypted key, for the fix runner in a later milestone. */
+  /** The decrypted key, for explanations (explain.service.ts). */
   claudeKey(): string | null {
     return this.secret(CLAUDE_KEY);
   }
@@ -51,6 +53,14 @@ export class SettingsService {
 
   removeAlertWebhook(): void {
     this.remove(ALERT_WEBHOOK);
+  }
+
+  alertsDeclined(): boolean {
+    return !!this.db.select().from(settings).where(eq(settings.key, ALERTS_DECLINED)).get();
+  }
+
+  declineAlerts(): void {
+    this.db.insert(settings).values({ key: ALERTS_DECLINED, value: '1' }).onConflictDoNothing().run();
   }
 
   private secret(key: string): string | null {

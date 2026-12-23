@@ -148,6 +148,10 @@ func Scan(ctx context.Context, target Target, opts ScanOptions, r report.Reporte
 			emit(report.Event{Kind: report.EventFinding, CheckID: "scan.unreachable", Finding: &fcopy})
 		}
 	} else {
+		if icon := recon.Favicon(ctx, httpc, &sc.Recon.HTTP); icon != nil {
+			emit(report.Event{Kind: report.EventSiteIcon, Phase: "recon", Icon: icon})
+		}
+
 		// --- Checks phase ---
 		emit(report.Event{Kind: report.EventPhaseStart, Phase: "checks"})
 		s := runChecks(ctx, sc, checks.All(), opts)

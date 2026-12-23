@@ -11,6 +11,7 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@nestjs/common": "^12.7.6",
     "@nestjs/core": "^12.7.6",
     "@nestjs/platform-express": "^12.7.6",
@@ -20,8 +21,12 @@
     "drizzle-orm": "^0.45.4",
     "express": "^5.3.0",
     "fflate": "^0.8.4",
+    "pdfkit": "0.21.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "spdx-expression-parse": "^5.0.0",
+    "spdx-license-ids": "^3.0.24",
+    "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -30,13 +35,14 @@
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.6",
     "@types/node": "^24.19.5",
+    "@types/pdfkit": "^0.17.7",
+    "@types/spdx-expression-parse": "^4.0.0",
     "@types/supertest": "^7.2.1",
     "drizzle-kit": "^0.31.11",
     "supertest": "^7.3.2",
     "typescript": "~6.0.3",
     "unplugin-swc": "^2.0.0",
-    "vitest": "^5.1.2",
-    "yaml": "^2.9.1"
+    "vitest": "^5.1.2"
   },
   "files": [
     "dist",

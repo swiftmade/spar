@@ -10,7 +10,7 @@ OUT = SRC.parent / 'index.html'
 TMP = pathlib.Path(tempfile.mkdtemp())
 ENV = {**os.environ, 'CLAUDE_JOB_DIR': str(TMP)}
 OBJECTS = {'glove': (0, 1700, 1060, 12, True), 'watch': (1, 1080, 1368, 11, False), 'bell': (2, 1000, 1340, 11, True),
-           'ring': (3, 2400, 1000, 11, False), 'hung': (4, 1160, 1490, 12, True), 'rope': (5, 320, 80, 8, False)}
+           'ring': (3, 2400, 1000, 11, False), 'hung': (4, 1240, 1720, 12, True), 'rope': (5, 320, 80, 8, False)}
 (TMP / 'tmp').mkdir()
 
 if '--objects' in sys.argv:
@@ -25,7 +25,7 @@ if '--objects' in sys.argv:
 data = lambda path, mime: f'data:{mime};base64,' + base64.b64encode(path.read_bytes()).decode()
 html = (SRC / 'index.html').read_text()
 html = html.replace('url(archivo.woff2)', f"url({data(SRC / 'archivo.woff2', 'font/woff2')})")
-html = re.sub(r'(src="|url\()([a-z]+)\.webp', lambda m: m[1] + data(SRC / 'img' / f'{m[2]}.webp', 'image/webp'), html)
+html = re.sub(r'(src="|srcset="|url\()([a-z]+)\.webp', lambda m: m[1] + data(SRC / 'img' / f'{m[2]}.webp', 'image/webp'), html)
 OUT.write_text(html)
 
 # Each headline line fills its share (data-fit, in per cent) of the measure: measured once here, plain CSS after.

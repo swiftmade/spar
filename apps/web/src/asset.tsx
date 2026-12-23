@@ -327,7 +327,7 @@ function RepositorySetup({ page }: { page: Page }) {
         ? 'spar opened a pull request with its workflow. Merge it to start scanning.'
         : 'spar is opening a pull request with its workflow.';
   return (
-    <Section title="GitHub" hint="Scans run in your GitHub Actions; spar collects the results. Your code never leaves GitHub.">
+    <Section title="GitHub" hint="Scans run in your GitHub Actions; spar collects the results. spar never clones your code; it keeps only the lines a finding points at.">
       <dl className="facts">
         <Fact label="Repository">{repo.fullName}</Fact>
         <Fact label="Workflow">{step}</Fact>

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>spar. Security shouldn’t be expensive.</title>
-<meta name="description" content="spar connects free security tools like trivy, opengrep and gitleaks and gives you one list of what to fix, across your repositories, domains and servers. Open source and self-hosted.">
+<meta name="description" content="spar connects free security tools like trivy, opengrep and gitleaks and gives you one list of what to fix, across your repositories, domains and servers. You host it yourself.">
 <meta name="theme-color" content="#e2e5de">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke-width='3.4' stroke-linecap='round'%3E%3Crect width='24' height='24' rx='4' fill='%2314170f' stroke='none'/%3E%3Cpath d='M5 18 13 6' stroke='%23e2e5de'/%3E%3Cpath d='M11 18l8-12' stroke='%23d7ff3c'/%3E%3C/svg%3E">
 <style>
@@ -75,10 +75,13 @@ h1 i { display: inline-block; font-style: normal; transform: translate(var(--x, 
 .watch svg { position: absolute; left: 14.4%; top: 36.7%; width: 71.2%; aspect-ratio: 1; overflow: visible; }
 .watch:active { transform: translateY(2px); }
 .watch text { font: 900 15px Archivo; font-stretch: 84%; text-anchor: middle; fill: var(--ink); }
+figure { margin: 0; }
+figcaption { margin-top: 18px; font-size: .9em; text-align: center; text-wrap: balance; }
 .time h2 { margin-bottom: .45em; }
 
 /* ---- The list ---- */
 .card { padding-block: clamp(48px, 6vw, 96px); }
+.cols p + p { margin-top: 0; }
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1em 5vw; margin-block: clamp(22px, 2.4vw, 38px) clamp(30px, 3.4vw, 54px); }
 .card img { width: 100%; border: 6px solid var(--ink); }
 
@@ -88,7 +91,7 @@ h1 i { display: inline-block; font-style: normal; transform: translate(var(--x, 
 .alert h2 { margin-bottom: .45em; }
 .bell { padding: 0; border: 0; background: none; cursor: pointer; justify-self: center; width: min(100%, 400px); }
 .bell img { width: 100%; transform-origin: 50% 0; }
-.bell.rung img { animation: ring .7s cubic-bezier(.3, 0, .3, 1); }
+@media (prefers-reduced-motion: no-preference) { .bell.rung img { animation: ring .7s cubic-bezier(.3, 0, .3, 1); } }
 .alert :focus-visible { outline-color: var(--lime); }
 .alert small { display: block; margin-top: 1.2em; font-size: .82em; color: #aeb3a6; }
 @keyframes ring { 12% { transform: rotate(-1.6deg); } 28% { transform: rotate(1.4deg); } 46% { transform: rotate(-.9deg); } 66% { transform: rotate(.5deg); } 84% { transform: rotate(-.2deg); } }
@@ -97,7 +100,7 @@ h1 i { display: inline-block; font-style: normal; transform: translate(var(--x, 
 .end { position: relative; display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 0 5vw; }
 .end .words { display: grid; gap: clamp(48px, 6vw, 96px); padding-block: clamp(48px, 6vw, 96px); align-content: start; }
 .end h2 { margin-bottom: .4em; }
-.hung { width: 100%; max-width: 500px; justify-self: center; margin-top: 0; transform-origin: 50% 0; }
+.hung { width: 100%; max-width: 500px; margin-inline: auto; transform-origin: 50% 0; }
 pre { margin-block: 26px; padding: 22px 24px; background: var(--ink); color: var(--paper); font: 500 clamp(13px, 1.12vw, 17px)/1.75 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: no-preference) { .hung { animation: sway 5.5s ease-in-out infinite alternate; } }
 @keyframes sway { from { transform: rotate(-1.3deg); } to { transform: rotate(1.3deg); } }
@@ -111,7 +114,8 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding-block
   .names li { padding-block: 16px; }
   .name { font-size: calc(var(--s) * 1.7); }
   .watch, .bell { width: 78%; }
-  .hung { order: -1; width: 66%; }
+  .rest { order: -1; }
+  .hung { width: 66%; margin-inline: auto; }
   .end .words { padding-top: 34px; }
 }
 </style>
@@ -130,7 +134,7 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding-block
         <span aria-hidden="true" style="--w: 70%; --k: 10" data-fit="100">shouldn’t be</span>
         <span aria-hidden="true" style="--w: 62%; --k: 10" data-fit="61">expe<i style="--r: -1.5deg; --y: -.3cqw">n</i><i style="--r: 3deg; --y: .5cqw; --x: -.2cqw">s</i><i style="--r: -5deg; --y: -.9cqw; --x: -.3cqw">i</i><i style="--r: 8deg; --y: .9cqw; --x: -.3cqw">v</i><i style="--r: -17deg; --y: -1.6cqw; --x: -.2cqw">e</i></span>
       </h1>
-      <svg class="crack" viewBox="0 0 100 100" aria-hidden="true"><path fill="#14170f" d="M62 40 47 8l9 34ZM54 47 20 27l31 27ZM50 56 10 60l41 3ZM52 66 24 90l34-18ZM60 74l-6 26 13-24Z"/></svg>
+      <svg class="crack" viewBox="0 0 100 100" aria-hidden="true"><path fill="#14170f" d="M50 56 10 60l41 3ZM52 66 24 90l34-18ZM60 74l-6 26 13-24Z"/></svg>
       <img class="glove" src="glove.webp" width="1481" height="565" alt="">
     </div>
     <div class="say">
@@ -157,6 +161,7 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding-block
   <div class="rope" aria-hidden="true"></div>
 
   <section class="time sheet">
+    <figure>
     <button class="watch" id="watch" aria-label="Stopwatch timing your visit. Stop or start it.">
       <img src="watch.webp" width="1080" height="1368" alt="">
       <svg viewBox="-100 -100 200 200" aria-hidden="true">
@@ -165,6 +170,8 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding-block
         <path id="sec" d="M0 24V-82M0 24v-12" stroke="#c0142f" stroke-width="3.4" stroke-linecap="round"/><circle r="6.5" fill="#c0142f"/><circle r="2" fill="#f0f1eb"/>
       </svg>
     </button>
+    <figcaption>Running since you opened this page. Click it to stop it.</figcaption>
+    </figure>
     <div>
       <h2>You don’t get much time</h2>
       <p><a href="https://vulncheck.com/blog/state-of-exploitation-1h-2026">VulnCheck</a> looked at the 495 vulnerabilities it added to its exploited list in the first half of 2026. For 23% of them, attacks had started by the day the vulnerability was published.</p>
@@ -180,7 +187,7 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding-block
       <p>If lodash is outdated in nine repositories, spar shows one upgrade with nine repositories under it. In the demo account below, 181 open issues come down to 30 fixes. Six of those are critical or already being exploited, so the home screen shows those six.</p>
       <p>Next we’re adding the fixes themselves. spar will open pull requests using your own Claude key, with related fixes grouped together, because nobody wants a pull request per finding.</p>
     </div>
-    <img src="app.webp" width="2360" height="1280" alt="spar’s home screen, headed “6 fixes need you”, listing six fixes. Two are marked as exploited in the wild.">
+    <picture><source media="(max-width: 800px)" srcset="phone.webp" width="860" height="894"><img src="app.webp" width="2360" height="1400" alt="spar’s home screen, headed “6 fixes need you”, listing six fixes. Two are marked as exploited in the wild."></picture>
   </section>
 
   <section class="alert"><div class="sheet">
@@ -203,13 +210,17 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding-block
         <p>It’s one Docker container with a SQLite database, so a cheap VPS is fine. Railway works too.</p>
 <pre>git clone https://github.com/swiftmade/spar
 cd spar
-cp .env.example .env    # fill in three values
+cp .env.example .env
+# fill in the three values in .env
 docker compose up -d --build</pre>
-        <p>Then connect GitHub, choose your repositories and merge the pull request spar opens in each one. The scans run in your own GitHub Actions and spar downloads the results, so your code stays on GitHub. A domain needs a DNS record, and a server needs one install command.</p>
+        <p>Then connect GitHub, choose your repositories and merge the pull request spar opens in each one. The scans run in your own GitHub Actions and spar downloads the results. It never clones a repository, but it does keep the few lines each code finding points at, so it can show them to you. A domain needs a DNS record, and a server needs one install command.</p>
         <p style="margin-top: 30px"><a class="button" href="https://github.com/swiftmade/spar">Get it on GitHub</a></p>
       </div>
     </div>
-    <img class="hung" src="hung.webp" width="981" height="1490" alt="A pair of red boxing gloves hanging from a nail by their laces.">
+    <figure class="rest">
+      <img class="hung" src="hung.webp" width="929" height="1486" alt="A pair of red boxing gloves hanging from a nail by their laces.">
+      <figcaption>On a quiet day the home screen says “Nothing needs you”, and spar posts nothing.</figcaption>
+    </figure>
   </section>
 </main>
 <footer class="sheet"><span>Made by Swiftmade</span><a href="https://github.com/swiftmade/spar">GitHub</a></footer>

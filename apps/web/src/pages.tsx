@@ -150,7 +150,7 @@ function Welcome({ githubConnected }: { githubConnected: boolean }) {
       <div className="welcome-grid">
         <div className="welcome-card">
           <h3>Repositories</h3>
-          <p className="hint">Dependencies, code and leaked secrets, scanned in your GitHub Actions. Your code never leaves GitHub.</p>
+          <p className="hint">Dependencies, code and leaked secrets, scanned in your GitHub Actions. spar never clones your code; it keeps only the lines a finding points at.</p>
           {githubConnected ? <p className="hint">Use + Add to choose repositories.</p> : <GitHubConnect />}
         </div>
         <div className="welcome-card">

@@ -121,7 +121,7 @@ void main(){
   if(OBJ==1){ta=vec3(0,.38,0);eye=vec3(0,.38,12.);fov=7.6;}
   if(OBJ==2){ta=vec3(0,-.62,0);eye=vec3(-2.4,.35,10.);fov=4.6;}
   if(OBJ==3){ta=vec3(-1.9,.95,-1.9);eye=vec3(-7.4,3.6,-5.9);ta=vec3(-1.05,1.12,-.95);eye=vec3(-5.6,2.35,-6.5);fov=3.0;}
-  if(OBJ==4){ta=vec3(0,.36,0);eye=vec3(-.6,.7,11.);fov=4.7;}
+  if(OBJ==4){ta=vec3(0,.02,0);eye=vec3(-.6,.5,11.);fov=3.86;}
   if(OBJ==5){ro=vec3(uv.x*.2,uv.y*.2,3.);rd=vec3(0,0,-1);}
   vec3 f=normalize(ta-eye),r=normalize(cross(f,vec3(0,1,0))),u=cross(r,f); if(OBJ!=5){ro=eye; rd=normalize(uv.x*r+uv.y*u+fov*f);}
   float t=0.;vec2 h;bool hit=false; for(int i=0;i<260;i++){h=map(ro+rd*t); if(h.x<.0008*t){hit=true;break;} t+=h.x*.82; if(t>far)break;}
@@ -129,7 +129,7 @@ void main(){
   vec3 p=ro+rd*t,n=nor(p); vec3 L=normalize(OBJ==3?vec3(-.75,1.0,-.15):vec3(-.55,.85,.65));
   float d=max(dot(n,L),0.)*shadow(p+n*.004,L),a=ao(p,n); float fre=pow(1.-max(dot(n,-rd),0.),3.);
   vec3 H=normalize(L-rd); float m=h.y; float lum;
-  if(m<1.5){lum=.10+.74*d+.10*a; lum*=mix(.55,1.,a); lum+=.85*smoothstep(.55,.95,pow(max(dot(n,H),0.),26.));lum+=.10*fre;}
+  if(m<1.5){lum=.10+.56*d+.08*a; lum*=mix(.55,1.,a); lum+=.62*smoothstep(.0,1.,pow(max(dot(n,H),0.),34.))*mix(.3,1.,a);}
   else if(m<2.5&&OBJ==1){lum=.80+.4*d;}
   else if(m<2.5&&OBJ==3&&n.y>.9){lum=.62+.5*d;lum*=mix(.4,1.,a);}
   else if(m<2.5){lum=.36+.62*d; lum*=mix(.5,1.,a);}
@@ -157,9 +157,9 @@ async function print(obj, w, h, dot = 7, raw = false) {
     if (raw) { im.data.set([b[i], b[i], b[i], 255], j); continue; }
     const base = m === 1 ? RED : m === 5 ? [176, 170, 150] : m === 4 ? [205, 209, 200] : PALE;
     const u = (x * ca + y * sa) / dot, v = (-x * sa + y * ca) / dot; const s = .5 + .25 * (Math.cos(2 * Math.PI * u) + Math.cos(2 * Math.PI * v)); // 0..1, a round-dot screen
-    const tone = m === 1 ? Math.min(1, lum * 1.75 + .02) : lum; // red carries its own weight: only its shadows take black
+    const tone = m === 1 ? Math.min(1, lum * 2 + .02) : lum; // red carries its own weight: only its shadows take black
     let k = Math.min(1, Math.max(0, (s - tone * 1.02) * 7 + .5)); // edge softness
-    const hi = m === 1 ? Math.min(1, Math.max(0, (lum - .80) * 9)) : 0; // gloss: bare paper
+    const hi = m === 1 ? Math.min(1, Math.max(0, (lum - .76) * 4)) : 0; // gloss: bare paper
     im.data.set([0, 1, 2].map((n) => { const col = base[n] * (1 - hi) + PALE[n] * hi; return col * (1 - k) + INK[n] * k; }).concat(255), j);
   }
   g.putImageData(im, 0, 0); return c.toDataURL('image/png').split(',')[1];

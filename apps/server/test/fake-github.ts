@@ -66,6 +66,9 @@ export class FakeGitHub {
   /** OSV: advisories by id, and which ids affect `ecosystem|name|version`. */
   osvVulns: Record<string, { id: string; modified: string; [k: string]: unknown }> = {};
   osvAffects: Record<string, string[]> = {};
+  /** deps.dev: licenses by `SYSTEM|name|version`, and every package it was asked about. */
+  licenses: Record<string, Array<{ license: string; spdx: string }>> = {};
+  licenseLookups: string[] = [];
   /** Messages posted to /hooks/alerts (a Slack-style incoming webhook). */
   alerts: string[] = [];
   /** Injected failures: the next `times` requests matching `match` (against "METHOD /path") get this response. */
@@ -151,6 +154,14 @@ export class FakeGitHub {
     if (path === '/intel/epss') {
       const ids = (url.searchParams.get('cve') ?? '').split(',');
       return [200, { data: ids.filter((id) => id in this.epss).map((cve) => ({ cve, epss: String(this.epss[cve]), percentile: '0.9' })) }];
+    }
+    if (method === 'POST' && path === '/deps/v3alpha/versionbatch') {
+      const { requests } = body as { requests: Array<{ versionKey: { system: string; name: string; version: string } }> };
+      return [200, { responses: requests.map((request) => {
+        const k = `${request.versionKey.system}|${request.versionKey.name}|${request.versionKey.version}`;
+        this.licenseLookups.push(k);
+        return { request, ...(this.licenses[k] ? { version: { versionKey: request.versionKey, licenseDetails: this.licenses[k] } } : {}) };
+      }), nextPageToken: '' }];
     }
     if (method === 'POST' && path === '/osv/querybatch') {
       const queries = (body as { queries: Array<{ package: { ecosystem: string; name: string }; version: string }> }).queries;

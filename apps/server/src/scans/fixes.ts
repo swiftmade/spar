@@ -85,6 +85,10 @@ function fixFor(issue: FixableIssue): { key: string; title: string; package?: st
       const id = `${osvEcosystem(type) ?? type}:${pkg}`; // npm, yarn and pnpm lockfiles hold the same packages
       return issue.upgradeTo ? { key: `upgrade:${id}`, title: '', package: pkg } : { key: `unfixed:${id}`, title: `Decide on ${pkg}: no fixed version yet` };
     }
+    case 'license': {
+      const type = String(details.ecosystem ?? '');
+      return { key: `license:${osvEcosystem(type) ?? type}:${String(details.package)}`, title: `Decide on ${String(details.package)}: its license is ${String(details.license)}` };
+    }
     case 'secret':
       // The key holds the secret's hash, so one secret leaked in three repositories is rotated once.
       return { key: `secret:${issue.key}`, title: `Rotate the leaked ${ruleId.replaceAll('-', ' ')}` };

@@ -11,6 +11,7 @@ import { WORKFLOW_FILE } from '../github/setup-pr.js';
 import { type PrRun, ReviewService } from '../reviews/review.service.js';
 import { AlertsService } from '../alerts/alerts.service.js';
 import { OsvService } from '../advisories/osv.service.js';
+import { LicensesService } from '../licenses/licenses.service.js';
 import { FindingsStore } from './findings-store.js';
 import { IntelService } from './intel.service.js';
 import { parseArtifact, type ScanResults } from './results.js';
@@ -46,6 +47,7 @@ export class ScanService implements OnApplicationBootstrap, OnApplicationShutdow
     private readonly reviews: ReviewService,
     private readonly store: FindingsStore,
     private readonly osv: OsvService,
+    private readonly licenses: LicensesService,
     private readonly alerts: AlertsService,
   ) {}
 
@@ -164,7 +166,7 @@ export class ScanService implements OnApplicationBootstrap, OnApplicationShutdow
     }
 
     // Dependencies matched the same way on PRs and the default branch, so a PR review compares like with like.
-    results = await this.osv.resolve(results);
+    results = await this.licenses.resolve(await this.osv.resolve(results));
     if (pullRequest) {
       // A PR scan reviews the PR; only default-branch scans change the repository's findings.
       return void record('ingested', await this.reviews.review(repo, run, results, auth), results.findings.length);

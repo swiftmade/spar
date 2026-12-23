@@ -16,6 +16,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { hashPassword } from '../dist/auth/password.js';
 import * as schema from '../dist/db/schema.js';
 import { evaluate } from '../dist/hosts/rules.js';
+import { copyleftFindings } from '../dist/licenses/licenses.service.js';
 import { FindingsStore } from '../dist/scans/findings-store.js';
 import { issueKeyFor } from '../dist/scans/grouping.js';
 
@@ -76,6 +77,14 @@ const PIP = [
   ['jinja2', '3.1.2', '3.1.4', 'CVE-2024-34064', 'medium', 'Jinja vulnerable to HTML attribute injection', 0.8],
 ];
 const MAVEN = [['org.apache.logging.log4j:log4j-core', '2.14.1', '2.15.0', 'CVE-2021-44228', 'critical', 'Remote code injection in Log4j', 1]];
+/** What else the lockfiles hold, for the package list and SBOMs: name, version, license. */
+const REST = {
+  npm: [['react', '18.3.1', 'MIT'], ['react-dom', '18.3.1', 'MIT'], ['zod', '3.23.8', 'MIT'], ['typescript', '5.5.4', 'Apache-2.0'], ['date-fns', '3.6.0', 'MIT'], ['caniuse-lite', '1.0.30001640', 'CC-BY-4.0'], ['jszip', '3.10.1', '(MIT OR GPL-3.0-or-later)'], ['sharp', '0.33.4', 'Apache-2.0'], ['@acme/design-system', '4.2.0', null], ['lru-cache', '10.4.3', 'ISC'], ['source-map', '0.7.4', 'BSD-3-Clause'], ['tslib', '2.6.3', '0BSD']],
+  pip: [['numpy', '2.0.1', 'BSD-3-Clause'], ['pandas', '2.2.2', 'BSD-3-Clause'], ['certifi', '2024.7.4', 'MPL-2.0'], ['urllib3', '2.2.2', 'MIT'], ['psycopg2', '2.9.9', 'LGPL-3.0-or-later']],
+  pom: [['org.slf4j:slf4j-api', '2.0.13', 'MIT'], ['com.google.guava:guava', '33.2.1-jre', 'Apache-2.0']],
+};
+const COPYLEFT = { labels: ['pip', 'PyMuPDF', '1.24.7', 'AGPL-3.0-only'], invoices: ['npm', 'itext7', '8.0.0', 'AGPL-3.0-only'], reports: ['pip', 'PyQt5', '5.15.11', 'GPL-3.0-only'] };
+const purl = (type, name, version) => `pkg:${{ npm: 'npm', pip: 'pypi', pom: 'maven' }[type]}/${name.replace('@', '%40').replace(':', '/')}@${version}`;
 const CODE = [
   ['spar.js.sql-string-building', 'A SQL query is built from strings.', 'high'],
   ['spar.js.inner-html', 'Unescaped HTML is written into the page.', 'medium'],
@@ -93,11 +102,11 @@ function dependency(type, target, [pkg, installed, fixed, cve, severity, title])
 }
 
 /** Two looks at an asset: the first is its baseline; the second fixes some findings and brings a few new ones. */
-function twoLooks(assetId, findings, completed) {
+function twoLooks(assetId, findings, completed, inventory) {
   const kept = findings.filter(calm).map((f) => ({ f, when: chance(0.12) ? 'fixed' : chance(0.08) ? 'new' : 'both' }));
   const at = (skip) => ({ completed, failed: [], findings: kept.filter((k) => k.when !== skip).map((k) => k.f) });
   store.apply(assetId, at('new'), FIRST, null);
-  store.apply(assetId, at('fixed'), LATEST, null);
+  store.apply(assetId, { ...at('fixed'), inventory }, LATEST, null);
 }
 
 const asset = (type, name) => db.insert(schema.assets).values({ type, name }).returning().get().id;
@@ -128,7 +137,13 @@ for (const [project, repos] of Object.entries(PROJECTS)) {
       const file = 'config/.env';
       findings.push(finding({ fingerprint: `secret:stripe-access-token:${'c'.repeat(64)}`, kind: 'secret', tool: 'gitleaks', ruleId: 'stripe-access-token', title: 'Stripe Access Token', severity: 'high', file, line: 4, details: { locations: [{ file, line: 4 }] } }));
     }
-    twoLooks(id, findings, ['trivy', 'osv', 'opengrep', 'gitleaks']);
+    const inventory = [
+      ...findings.filter((f) => f.kind === 'dependency').map((f) => [f.details.package, f.details.installedVersion, type === 'pom' ? 'Apache-2.0' : 'MIT']),
+      ...REST[type],
+      ...(COPYLEFT[repo]?.[0] === type ? [COPYLEFT[repo].slice(1)] : []),
+    ].map(([name, version, license], i) => ({ type, target, name, version, direct: i % 2 === 0, purl: purl(type, name, version), licenses: license ? [license] : null }));
+    findings.push(...copyleftFindings(inventory));
+    twoLooks(id, findings, ['trivy', 'osv', 'licenses', 'opengrep', 'gitleaks'], inventory);
     db.insert(schema.scanRuns).values({ id: repoId, assetId: id, event: 'push', branch: 'main', headSha: 'demo', htmlUrl: `https://github.com/acme/${repo}/actions`, status: 'ingested', findingCount: findings.length, completedAt: LATEST }).run();
   }
 }
@@ -142,8 +157,15 @@ const CHECKS = [
   ['dns.dmarc', 'dns', 'medium', (h) => `No DMARC on ${h} — anyone can spoof your domain in email`, 0.6],
 ];
 const DOMAINS = { 'shop.example': ['Shop'], 'admin.shop.example': ['Admin'], 'portal.example': ['Customer portal'], 'acme.example': ['Marketing'], 'blog.acme.example': ['Marketing'], 'booking.example': ['Booking'], 'help.acme.example': ['Support'] };
-for (const [hostname, names] of Object.entries(DOMAINS)) {
+const HUES = [212, 262, 150, 18, 42, 330];
+Object.entries(DOMAINS).forEach(([hostname, names], i) => {
   const id = asset('domain', hostname);
+  if (hostname !== 'help.acme.example') {
+    // Made-up favicons: a circle, a ring or a bar on a colour of its own.
+    const shape = ['<circle cx="16" cy="16" r="7" fill="#fff"/>', '<circle cx="16" cy="16" r="7" fill="none" stroke="#fff" stroke-width="5"/>', '<path d="M9 22 23 10" stroke="#fff" stroke-width="6" stroke-linecap="round"/>'][i % 3];
+    const data = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="hsl(${HUES[i]} 70% 45%)"/>${shape}</svg>`);
+    db.insert(schema.domainIcons).values({ assetId: id, contentType: 'image/svg+xml', data, hash: String(i) }).run();
+  }
   link(id, ...names);
   db.insert(schema.domains).values({ assetId: id, hostname, verificationToken: 'demo', verifiedAt: FIRST, lastCheckedAt: LATEST }).run();
   const findings = CHECKS.filter((c) => chance(c[4])).map(([ruleId, kind, severity, title]) => finding({ fingerprint: ruleId, kind, tool: `spar-scan:${ruleId}`, ruleId, title: title(hostname), severity }));
@@ -151,7 +173,7 @@ for (const [hostname, names] of Object.entries(DOMAINS)) {
     findings.push(finding({ fingerprint: 'exposure.env', kind: 'web', tool: 'spar-scan:exposure.env', ruleId: 'exposure.env', title: 'Your /.env file is downloadable from the public internet', severity: 'critical' }));
   }
   twoLooks(id, findings, [...CHECKS.map((c) => `spar-scan:${c[0]}`), 'spar-scan:exposure.env']);
-}
+});
 
 const OS_PACKAGES = [
   ['openssl', '3.0.2-0ubuntu1.10', '3.0.2-0ubuntu1.18', 'CVE-2024-5535', 'MEDIUM'], ['curl', '7.81.0-1ubuntu1.10', '7.81.0-1ubuntu1.14', 'CVE-2023-38545', 'HIGH'],

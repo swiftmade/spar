@@ -72,7 +72,7 @@ const PR_BODY = (update: boolean, scanTime: string) =>
 
 **What it does once merged:** runs open-source security scanners (trivy, opengrep, gitleaks) in this repository's GitHub Actions on pull requests, on pushes to the default branch and once a week overnight (${scanTime}). spar collects the results through the GitHub API.
 
-**What it does not do:** your code never leaves GitHub; spar only reads the scan results. The workflow has read-only access to the repository.
+**What it does not do:** spar never clones your code. It reads the scan results, which include the lines a code finding points at. The workflow has read-only access to the repository.
 
 ` +
   (update

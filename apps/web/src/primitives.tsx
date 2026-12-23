@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import type { AssetType, Severity, SeverityCounts } from './api';
+import type { AssetType, ProjectsPage, Severity, SeverityCounts } from './api';
 import type { Health } from './health';
+import { useProjects } from './queries';
 
 export const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
 
@@ -12,7 +13,41 @@ export const ASSET_LABEL: Record<AssetType, string> = {
   cloud_account: 'Cloud account',
 };
 
-export function AssetIcon({ type, size = 16 }: { type: AssetType; size?: number }) {
+const iconUrls = new WeakMap<ProjectsPage, Map<number, string>>();
+
+/** Every domain's favicon address, by asset id, in the order the domains were added. */
+function faviconsOf(page: ProjectsPage): Map<number, string> {
+  let urls = iconUrls.get(page);
+  if (!urls) {
+    const assets = [...page.unassigned.assets, ...page.projects.flatMap((p) => p.assets)].filter((a) => a.icon).sort((a, b) => a.id - b.id);
+    iconUrls.set(page, (urls = new Map(assets.map((a) => [a.id, `/api/domains/${a.id}/icon?v=${a.icon}`]))));
+  }
+  return urls;
+}
+
+/** A project's icon: the favicon of its first domain that has one, else its initial. */
+export function ProjectIcon({ project }: { project: ProjectsPage['projects'][number] }) {
+  const { data } = useProjects();
+  const domains = new Set(project.assets.map((a) => a.id));
+  const url = data && [...faviconsOf(data)].find(([id]) => domains.has(id))?.[1];
+  const initial = <span className="initial" aria-hidden="true">{[...project.name][0]?.toUpperCase()}</span>;
+  return url ? <Favicon key={url} url={url} size={16} fallback={initial} /> : initial;
+}
+
+function Favicon({ url, size, fallback }: { url: string; size: number; fallback: ReactNode }) {
+  const [broken, setBroken] = useState(false);
+  return broken ? fallback : <img className="favicon" src={url} width={size} height={size} alt="" onError={() => setBroken(true)} />;
+}
+
+/** What kind of asset it is; for a domain whose asset id is given, its favicon if it has one. */
+export function AssetIcon({ type, id, size = 16 }: { type: AssetType; id?: number; size?: number }) {
+  const { data } = useProjects();
+  const url = type === 'domain' && id !== undefined && data ? faviconsOf(data).get(id) : undefined;
+  const plain = <TypeIcon type={type} size={size} />;
+  return url ? <Favicon key={url} url={url} size={size} fallback={plain} /> : plain;
+}
+
+function TypeIcon({ type, size }: { type: AssetType; size: number }) {
   const paths: Record<AssetType, string> = {
     repository: 'M6 3h9l3 3v15H6z M9 8h6 M9 12h6 M9 16h4',
     domain: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M3 12h18 M12 3c3 3 3 15 0 18 M12 3c-3 3-3 15 0 18',

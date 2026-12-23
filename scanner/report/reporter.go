@@ -27,6 +27,7 @@ const (
 	EventPhaseStart    EventKind = "phase.start"
 	EventPhaseEnd      EventKind = "phase.end"
 	EventReconSnapshot EventKind = "recon.snapshot"
+	EventSiteIcon      EventKind = "site.icon"
 	EventCheckStart    EventKind = "check.start"
 	EventCheckEnd      EventKind = "check.end"
 	EventFinding       EventKind = "finding"
@@ -80,11 +81,20 @@ type Event struct {
 	// JSON-serializable map so internal types never leak through reporters.
 	Recon map[string]any `json:"recon,omitempty"`
 
+	// Icon is set when Kind == EventSiteIcon.
+	Icon *Icon `json:"icon,omitempty"`
+
 	// Err is set when Kind == EventError.
 	Err string `json:"error,omitempty"`
 
 	// Summary is set when Kind == EventScanEnd.
 	Summary *Summary `json:"summary,omitempty"`
+}
+
+// Icon is the site's favicon, for showing next to its name. Data is base64 in JSON.
+type Icon struct {
+	ContentType string `json:"content_type"`
+	Data        []byte `json:"data"`
 }
 
 // Reporter consumes scan events. Implementations must be safe for concurrent

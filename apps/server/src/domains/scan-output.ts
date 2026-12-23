@@ -27,18 +27,26 @@ const findingSchema = z.object({
   ai_prompt: z.string().optional(),
   evidence: z.record(z.string(), z.unknown()).optional(),
 });
-const eventSchema = z.object({ kind: z.string(), check_id: z.string().optional(), skipped: z.boolean().optional(), finding: z.unknown().optional() });
+const eventSchema = z.object({ kind: z.string(), check_id: z.string().optional(), skipped: z.boolean().optional(), finding: z.unknown().optional(), icon: z.unknown().optional() });
+/** Only what the scanner recognises as an image, by its bytes. */
+const iconSchema = z.object({ content_type: z.enum(['image/png', 'image/x-icon', 'image/gif', 'image/jpeg', 'image/webp', 'image/svg+xml']), data: z.base64().max(200_000) });
 
 /** The scan could not look at the site; its findings would say nothing, so none are applied. */
 const UNUSABLE = new Set(['scan.blocked', 'scan.unreachable']);
 
-export type ScanOutput = { ok: true; results: ScanResults } | { ok: false; error: string };
+export interface SiteIcon {
+  contentType: string;
+  data: Buffer;
+}
+
+export type ScanOutput = { ok: true; results: ScanResults; icon: SiteIcon | null } | { ok: false; error: string };
 
 export function parseScanOutput(stdout: string): ScanOutput {
   const findings = new Map<string, NormalizedFinding>();
   const ended = new Set<string>();
   const incomplete = new Set<string>();
   let scanEnded = false;
+  let icon: SiteIcon | null = null;
   for (const line of stdout.split('\n')) {
     if (!line.trim()) continue;
     let json: unknown;
@@ -53,6 +61,10 @@ export function parseScanOutput(stdout: string): ScanOutput {
     if (e.kind === 'scan.end') scanEnded = true;
     if (e.kind === 'error' && e.check_id) incomplete.add(e.check_id);
     if (e.kind === 'check.end' && e.check_id) (e.skipped ? incomplete : ended).add(e.check_id);
+    if (e.kind === 'site.icon') {
+      const found = iconSchema.safeParse(e.icon);
+      if (found.success) icon = { contentType: found.data.content_type, data: Buffer.from(found.data.data, 'base64') };
+    }
     if (e.finding === undefined) continue;
     const valid = findingSchema.safeParse(e.finding);
     if (!valid.success) {
@@ -89,6 +101,7 @@ export function parseScanOutput(stdout: string): ScanOutput {
   const tool = (check: string) => `${SCANNER_TOOL}:${check}`;
   return {
     ok: true,
+    icon,
     results: {
       completed: [...ended].filter((c) => !incomplete.has(c)).map(tool),
       failed: [...incomplete].map(tool),

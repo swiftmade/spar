@@ -1,15 +1,15 @@
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 import { and, eq, isNotNull, isNull, lt, or } from 'drizzle-orm';
 import { CONFIG, type Config } from '../config.js';
 import { DB, type Db } from '../db/db.module.js';
-import { assetProjects, assets, domains } from '../db/schema.js';
+import { assetProjects, assets, domainIcons, domains } from '../db/schema.js';
 import { AlertsService } from '../alerts/alerts.service.js';
 import { FindingsStore } from '../scans/findings-store.js';
 import { SerialQueue } from '../serial-queue.js';
-import { parseScanOutput } from './scan-output.js';
+import { parseScanOutput, type SiteIcon } from './scan-output.js';
 
 const MAX_OUTPUT_BYTES = 20 * 1024 * 1024;
 const CHECK_TIMEOUT_MS = 5 * 60 * 1000;
@@ -133,13 +133,25 @@ export class DomainsService implements OnApplicationBootstrap, OnApplicationShut
     }
     try {
       const output = parseScanOutput(await this.runScanner(domain.hostname));
-      if (output.ok) await this.alerts.afterApply(assetId, this.store.apply(assetId, output.results, at, null));
+      if (output.ok) {
+        this.keepIcon(assetId, output.icon);
+        await this.alerts.afterApply(assetId, this.store.apply(assetId, output.results, at, null));
+      }
       else error = output.error;
     } catch (e) {
       error = (e as Error).message;
     }
     if (error) this.log.warn(`Checking ${domain.hostname}: ${error}`);
     this.db.update(domains).set({ lastCheckedAt: at, lastError: error }).where(eq(domains.assetId, assetId)).run();
+  }
+
+  private keepIcon(assetId: number, icon: SiteIcon | null) {
+    if (!icon) {
+      this.db.delete(domainIcons).where(eq(domainIcons.assetId, assetId)).run();
+      return;
+    }
+    const row = { ...icon, hash: createHash('sha256').update(icon.data).digest('hex').slice(0, 12) };
+    this.db.insert(domainIcons).values({ assetId, ...row }).onConflictDoUpdate({ target: domainIcons.assetId, set: row }).run();
   }
 
   private runScanner(hostname: string): Promise<string> {

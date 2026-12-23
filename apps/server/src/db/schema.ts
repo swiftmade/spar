@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 const createdAt = () =>
   integer('created_at', { mode: 'timestamp' })
@@ -131,6 +131,17 @@ export const domains = sqliteTable('domains', {
   lastError: text('last_error'),
 });
 
+/** A domain's favicon, as its last check found it. In a table of its own, so lists of domains never load the images. */
+export const domainIcons = sqliteTable('domain_icons', {
+  assetId: integer('asset_id')
+    .primaryKey()
+    .references(() => assets.id, { onDelete: 'cascade' }),
+  contentType: text('content_type').notNull(),
+  data: blob('data', { mode: 'buffer' }).notNull(),
+  /** Of the data: goes in the URL, so browsers keep an icon until it changes. */
+  hash: text('hash').notNull(),
+});
+
 /**
  * A server that runs spar-agent. The agent proves itself with a key spar shows once; only its hash is kept.
  * `facts` is the latest report without its package list (those become findings).
@@ -217,10 +228,10 @@ export const scanRuns = sqliteTable(
 );
 
 /**
- * dependency, code, secret, iac: from repository scans (dependency also covers a host's OS packages).
+ * dependency, license, code, secret, iac: from repository scans (dependency also covers a host's OS packages).
  * web, tls, dns: from checking a domain from outside. host: a server's setup, from its agent.
  */
-export const FINDING_KINDS = ['dependency', 'code', 'secret', 'iac', 'web', 'tls', 'dns', 'host'] as const;
+export const FINDING_KINDS = ['dependency', 'license', 'code', 'secret', 'iac', 'web', 'tls', 'dns', 'host'] as const;
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const;
 export const FINDING_STATUSES = ['open', 'fixed', 'ignored'] as const;
 export type FindingKind = (typeof FINDING_KINDS)[number];
@@ -322,8 +333,25 @@ export const packages = sqliteTable(
     name: text('name').notNull(),
     version: text('version').notNull(),
     direct: integer('direct', { mode: 'boolean' }).notNull(),
+    /** Its package URL, as trivy writes it: how an SBOM names a package. Null until a scan since spar kept them. */
+    purl: text('purl'),
+    /** SPDX ids or expressions where possible, else as the package words it. Null: not known. */
+    licenses: text('licenses', { mode: 'json' }).$type<string[]>(),
   },
   (t) => [index('packages_asset').on(t.assetId)],
+);
+
+/** Licenses looked up at deps.dev for packages whose lockfile does not say. An empty list: deps.dev does not know either. */
+export const packageLicenses = sqliteTable(
+  'package_licenses',
+  {
+    ecosystem: text('ecosystem').notNull(),
+    name: text('name').notNull(),
+    version: text('version').notNull(),
+    licenses: text('licenses', { mode: 'json' }).$type<string[]>().notNull(),
+    checkedAt: integer('checked_at', { mode: 'timestamp' }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.ecosystem, t.name, t.version] })],
 );
 
 /** OSV advisories spar has matched, cached until OSV says one was modified. Only what spar uses is kept. */

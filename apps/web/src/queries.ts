@@ -22,6 +22,7 @@ export const keys = {
   overview: ['projects', 'overview'] as const,
   projectIssues: (project: ProjectRef, status: FindingStatus) => ['projects', project, 'issues', status] as const,
   asset: (id: number, status: FindingStatus) => ['assets', id, status] as const,
+  packages: (id: number) => ['assets', id, 'packages'] as const,
   github: ['github'] as const,
   settings: ['settings'] as const,
 };
@@ -40,6 +41,8 @@ export const useOverview = () => useQuery({ queryKey: keys.overview, queryFn: ap
 
 export const useAsset = (id: number, status: FindingStatus) =>
   useQuery({ queryKey: keys.asset(id, status), queryFn: () => api.asset(id, status) });
+
+export const usePackages = (assetId: number) => useQuery({ queryKey: keys.packages(assetId), queryFn: () => api.packages(assetId) });
 
 export const useGitHub = (refetchInterval?: Interval<Awaited<ReturnType<typeof api.github>>>) =>
   useQuery({ queryKey: keys.github, queryFn: api.github, refetchInterval });

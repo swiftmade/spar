@@ -4,7 +4,7 @@ import { AddDialog } from './add';
 import { api } from './api';
 import { AssetPage } from './asset';
 import { AssetsPage, HomePage, IssuesPage, ProjectPage } from './pages';
-import { Menu, total } from './primitives';
+import { Menu, ProjectIcon, total } from './primitives';
 import { useAction, useProjects } from './queries';
 import { Settings } from './Settings';
 import { currentTheme, setTheme, type Theme } from './theme';
@@ -30,9 +30,9 @@ export function useHash() {
 export function Routes() {
   const hash = useHash();
   const project = /^#\/projects\/(\d+|unassigned)$/.exec(hash)?.[1];
-  const asset = /^#\/assets\/(\d+)(?:\/(issues|details|setup))?$/.exec(hash);
+  const asset = /^#\/assets\/(\d+)(?:\/(issues|packages|details|setup))?$/.exec(hash);
   if (project) return <ProjectPage key={project} project={project === 'unassigned' ? 'unassigned' : Number(project)} />;
-  if (asset) return <AssetPage key={asset[1]} assetId={Number(asset[1])} tab={(asset[2] as 'issues' | 'details' | 'setup' | undefined) ?? null} />;
+  if (asset) return <AssetPage key={asset[1]} assetId={Number(asset[1])} tab={(asset[2] as 'issues' | 'packages' | 'details' | 'setup' | undefined) ?? null} />;
   if (hash === '#/assets') return <AssetsPage />;
   const issues = /^#\/issues(?:\/(urgent|new)(?:\/(.+))?)?$/.exec(hash);
   if (issues) return <IssuesPage key={hash} focus={(issues[1] as 'urgent' | 'new' | undefined) ?? null} openFix={issues[2] ? decodeURIComponent(issues[2]) : null} />;
@@ -70,8 +70,9 @@ export function Shell({ children, user }: { children: ReactNode; user: string })
   }, 'session');
   const page = projects.data;
   const currentProject = Number(/^#\/projects\/(\d+)$/.exec(hash)?.[1]) || undefined;
-  const link = (href: string, label: ReactNode, count?: number, active = hash === href || (href === '#/' && hash === ''), exploited = false) => (
+  const link = (href: string, label: ReactNode, count?: number, active = hash === href || (href === '#/' && hash === ''), exploited = false, icon: ReactNode = null) => (
     <a key={href} href={href} className={active ? 'nav-item on' : 'nav-item'}>
+      {icon}
       <span className="nav-label">{label}</span>
       {exploited && <span className="nav-exploited" role="img" aria-label="has issues exploited in the wild" title="Has issues exploited in the wild" />}
       {count ? <span className="nav-count">{count}</span> : null}
@@ -88,15 +89,15 @@ export function Shell({ children, user }: { children: ReactNode; user: string })
           + Add
         </button>
         <nav className="nav">
-          {link('#/', 'Overview')}
-          {link('#/issues', 'Issues', page ? total(page.total) : undefined, hash.startsWith('#/issues'))}
-          {link('#/assets', 'Assets', undefined, hash === '#/assets' || hash.startsWith('#/assets/'))}
+          {link('#/', 'Overview', undefined, undefined, false, <NavIcon d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" />)}
+          {link('#/issues', 'Issues', page ? total(page.total) : undefined, hash.startsWith('#/issues'), false, <NavIcon d="M12 4l9 16H3z M12 10v4.5 M12 17.2v.1" />)}
+          {link('#/assets', 'Assets', undefined, hash === '#/assets' || hash.startsWith('#/assets/'), false, <NavIcon d="M12 3l9 4.5-9 4.5-9-4.5z M3 12l9 4.5 9-4.5 M3 16.5L12 21l9-4.5" />)}
         </nav>
         <nav className="nav">
           <p className="nav-heading">
             Projects <NewProject />
           </p>
-          {page?.projects.map((p) => link(`#/projects/${p.id}`, p.name, total(p.openIssues), undefined, p.exploited))}
+          {page?.projects.map((p) => link(`#/projects/${p.id}`, p.name, total(p.openIssues), undefined, p.exploited, <ProjectIcon project={p} />))}
           {page && page.unassigned.assets.length > 0 && link('#/projects/unassigned', <span className="muted">Not in a project</span>, total(page.unassigned.openIssues), undefined, page.unassigned.exploited)}
           {page && page.projects.length === 0 && <p className="nav-empty">Projects group assets by product or team.</p>}
         </nav>
@@ -126,6 +127,12 @@ export function Shell({ children, user }: { children: ReactNode; user: string })
     </div>
   );
 }
+
+const NavIcon = ({ d }: { d: string }) => (
+  <svg className="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={d} />
+  </svg>
+);
 
 function NewProject() {
   const [open, setOpen] = useState(false);

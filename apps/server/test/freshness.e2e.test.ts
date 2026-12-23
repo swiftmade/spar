@@ -95,7 +95,7 @@ describe('advisories and alerts', () => {
           SPAR_WEB_DIST: '/nonexistent',
           SPAR_KEV_URL: `${gh.url}/intel/kev.json`,
           SPAR_EPSS_URL: `${gh.url}/intel/epss`,
-          SPAR_OSV_URL: `${gh.url}/osv`,
+          SPAR_OSV_URL: `${gh.url}/osv`, SPAR_DEPS_DEV_URL: `${gh.url}/deps`,
           SPAR_EOL_URL: `${gh.url}/eol`,
           SPAR_DOMAIN_CHECK_HOURS: '0',
         }),

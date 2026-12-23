@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>spar. Security shouldn’t be expensive.</title>
-<meta name="description" content="spar connects free security tools like trivy, opengrep and gitleaks and gives you one list of what to fix, across your repositories, domains and servers. You host it yourself.">
+<meta name="description" content="spar checks your code, dependencies, secrets, infrastructure, domains and servers with free tools, and gives you one list of what to fix. You host it yourself.">
 <meta name="theme-color" content="#e2e5de">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke-width='3.4' stroke-linecap='round'%3E%3Crect width='24' height='24' rx='4' fill='%2314170f' stroke='none'/%3E%3Cpath d='M5 18 13 6' stroke='%23e2e5de'/%3E%3Cpath d='M11 18l8-12' stroke='%23d7ff3c'/%3E%3C/svg%3E">
 <style>
@@ -27,7 +27,7 @@ a { color: inherit; text-decoration-thickness: 2px; text-underline-offset: 4px; 
 a:hover { color: var(--red); }
 :focus-visible { outline: 4px solid var(--red); outline-offset: 4px; }
 .sheet { padding-inline: var(--pad); }
-h1, h2, .name { font-weight: 900; text-transform: uppercase; letter-spacing: -.012em; line-height: .84; text-wrap: balance; }
+h1, h2 { font-weight: 900; text-transform: uppercase; letter-spacing: -.012em; line-height: .84; text-wrap: balance; }
 h2 { font-size: clamp(38px, 6vw, 96px); font-stretch: 76%; line-height: .92; }
 p { max-width: 34em; text-wrap: pretty; }
 p + p { margin-top: .9em; }
@@ -63,9 +63,13 @@ h1 i { display: inline-block; font-style: normal; transform: translate(var(--x, 
 .corner .intro { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 5vw; padding-top: clamp(40px, 6vw, 96px); }
 .ring { width: 100%; margin-top: clamp(-150px, -7vw, -20px); position: relative; }
 .floor { background: var(--canvas); margin-top: -1px; padding-block: 8px clamp(48px, 6vw, 96px); }
-.names li { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: center; gap: 8px 5vw; padding-block: 1.55vw; border-top: 4px solid; }
-.name { font-size: var(--s); font-stretch: var(--w); line-height: .76; white-space: nowrap; }
-.ours .name { color: var(--red); }
+.names { display: grid; grid-template-columns: repeat(4, 1fr); column-gap: 2.6vw; }
+.names li { display: flex; flex-direction: column; padding-block: 16px 26px; border-top: 5px solid; font-size: .92em; line-height: 1.36; }
+.names h3 { margin: 0 0 .32em; font-size: clamp(25px, 2.5vw, 44px); font-weight: 900; font-stretch: 78%; line-height: 1; letter-spacing: -.01em; text-transform: uppercase; }
+.names .by { margin-top: auto; padding-top: .5em; color: var(--red); font-weight: 800; }
+
+/* ---- No setup ---- */
+.crew { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 5vw; padding-block: clamp(48px, 6vw, 96px); }
 
 .rope { height: clamp(24px, 2.7vw, 40px); background: url(rope.webp) left center / auto 100% repeat-x; }
 
@@ -78,6 +82,16 @@ h1 i { display: inline-block; font-style: normal; transform: translate(var(--x, 
 figure { margin: 0; }
 figcaption { margin-top: 18px; font-size: .9em; text-align: center; text-wrap: balance; }
 .time h2 { margin-bottom: .45em; }
+.chart { margin-bottom: 30px; }
+.chart figcaption { margin: 0 0 14px; text-align: left; text-wrap: pretty; font-size: 1em; }
+.bar, .legend { display: grid; grid-template-columns: 23.43fr 76.57fr; column-gap: 5px; }
+.bar { height: clamp(84px, 8vw, 128px); }
+.bar span { display: flex; align-items: flex-end; padding: 0 0 .2em .32em; font-size: clamp(28px, 3.4vw, 56px); font-stretch: 76%; line-height: 1; }
+.bar b { font-weight: 900; }
+.bar span:first-child { background: var(--red); color: #fff; }
+.bar span:last-child { background: var(--ink); color: var(--paper); }
+.legend { margin-top: 9px; font-weight: 700; font-size: .9em; line-height: 1.25; }
+.legend p + p { margin: 0; }
 
 /* ---- The list ---- */
 .card { padding-block: clamp(48px, 6vw, 96px); }
@@ -108,11 +122,13 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding-block
 
 @media (max-width: 800px) {
   h1 { padding-block: 7vw 5vw; gap: 2.6cqw; }
-  .say, .corner .intro, .names li, .time, .cols, .alert .sheet, .end { grid-template-columns: minmax(0, 1fr); }
+  .say, .corner .intro, .crew, .time, .cols, .alert .sheet, .end { grid-template-columns: minmax(0, 1fr); }
   .button { justify-self: start; }
   .ring { width: 170%; max-width: none; margin-left: -38%; margin-top: 10px; }
-  .names li { padding-block: 16px; }
-  .name { font-size: calc(var(--s) * 1.7); }
+  .names { grid-template-columns: 1fr 1fr; column-gap: 18px; }
+  .names li { padding-block: 12px 20px; font-size: .82em; }
+  .names h3 { font-size: clamp(20px, 5.9vw, 40px); font-stretch: 68%; }
+  .bar { height: 84px; }
   .watch, .bell { width: 78%; }
   .rest { order: -1; }
   .hung { width: 66%; margin-inline: auto; }
@@ -138,7 +154,7 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding-block
       <img class="glove" src="glove.webp" width="1481" height="565" alt="">
     </div>
     <div class="say">
-      <p>There’s a lot of good free security tooling out there, but the tools don’t speak to each other. spar connects them and gives you one list of what to fix.</p>
+      <p>There’s a lot of good free security tooling out there, but the tools don’t speak to each other. spar runs them on your code, your domains and your servers, and gives you one list of what to fix.</p>
       <a class="button" href="#install">Install spar</a>
     </div>
   </div>
@@ -146,16 +162,29 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding-block
   <section class="corner">
     <div class="sheet intro">
       <h2>In your corner</h2>
-      <p>The commercial platforms are free for hobby use, and that’s rarely enough. The tools below are free for everyone, and each is good at its job. But run them yourself on 30 repositories and you have 90 reports to read.</p>
+      <p>The commercial platforms are free for hobby use, and that’s rarely enough. Run three free scanners yourself on 30 repositories and you have 90 reports to read. spar runs them, adds its own checks, and gives you one list.</p>
     </div>
     <img class="ring" src="ring.webp" width="2400" height="1000" alt="A boxing ring’s corner: red post pad, three ropes, a towel over the top one, a stool and a bucket.">
     <div class="floor"><ul class="names sheet">
-      <li><span class="name" style="--s: 10.4vw; --w: 90%">trivy</span><p>Known vulnerabilities in your dependencies and server packages, and mistakes in Dockerfiles and Terraform.</p></li>
-      <li><span class="name" style="--s: 8.8vw; --w: 68%">opengrep</span><p>Risky code, like SQL built from strings or eval() on user input.</p></li>
-      <li><span class="name" style="--s: 8.8vw; --w: 76%">gitleaks</span><p>API keys and passwords committed to git. spar only stores a hash of what it finds.</p></li>
-      <li><span class="name" style="--s: 6.9vw; --w: 84%">OSV + CISA</span><p>New advisories, compared with your dependencies every day, and the list of vulnerabilities known to be exploited.</p></li>
-      <li class="ours"><span class="name" style="--s: 10.4vw; --w: 96%">spar</span><p>Our own checks for domains (TLS, headers, DNS, exposed files) and a small agent for servers (open ports, SSH settings, outdated software).</p></li>
+      <li><h3>Dependencies</h3><p>Known vulnerabilities in npm, Composer, PyPI, Go, Maven, Ruby, Rust and .NET packages.</p><p class="by">trivy, OSV, CISA</p></li>
+      <li><h3>Licenses</h3><p>The license of every package, AGPL and GPL flagged, and an SBOM to download.</p><p class="by">spar, deps.dev</p></li>
+      <li><h3>Code</h3><p>Injection, eval() and disabled TLS checks in JavaScript, TypeScript, Python and Go.</p><p class="by">opengrep</p></li>
+      <li><h3>Secrets</h3><p>API keys, tokens and passwords left in a repository.</p><p class="by">gitleaks</p></li>
+      <li><h3>Infrastructure</h3><p>Mistakes in Dockerfiles, Terraform and Kubernetes files.</p><p class="by">trivy</p></li>
+      <li><h3>Domains</h3><p>Certificates, headers, SPF and DMARC, subdomain takeover, exposed files, leaked keys.</p><p class="by">spar</p></li>
+      <li><h3>Servers</h3><p>Exposed databases, SSH settings, risky containers, missing updates, end-of-life software.</p><p class="by">spar-agent, trivy</p></li>
+      <li><h3>Pull requests</h3><p>One comment with only the problems that pull request adds.</p><p class="by">spar</p></li>
     </ul></div>
+  </section>
+
+  <div class="rope" aria-hidden="true"></div>
+
+  <section class="crew sheet">
+    <h2>We set up the ring</h2>
+    <div>
+      <p>You install one GitHub App and choose your repositories. spar opens a pull request in each one that adds the scans to GitHub Actions, and you merge it. You don’t write any YAML or configure a scanner.</p>
+      <p>All those workflows call the same shared action, so new scanner versions and rules reach every repository without a commit. When the workflow itself has to change, spar opens that pull request too. You don’t have to send Claude through 30 repositories to set up scanners, and then send it back when the config is out of date.</p>
+    </div>
   </section>
 
   <div class="rope" aria-hidden="true"></div>
@@ -174,7 +203,13 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding-block
     </figure>
     <div>
       <h2>You don’t get much time</h2>
-      <p><a href="https://vulncheck.com/blog/state-of-exploitation-1h-2026">VulnCheck</a> looked at the 495 vulnerabilities it added to its exploited list in the first half of 2026. For 23% of them, attacks had started by the day the vulnerability was published.</p>
+      <figure class="chart">
+        <figcaption>When attacks started, for the 495 vulnerabilities <a href="https://vulncheck.com/blog/state-of-exploitation-1h-2026">VulnCheck</a> added to its exploited list in the first half of 2026</figcaption>
+        <div class="bar" role="img" aria-label="23%, or 116 vulnerabilities, were attacked by the day they were published. The other 77%, or 379, were attacked later.">
+          <span title="116 of 495"><b>23%</b></span><span title="379 of 495"><b>77%</b></span>
+        </div>
+        <div class="legend" aria-hidden="true"><p>By the day it was published</p><p>Later</p></div>
+      </figure>
       <p>spar compares your dependencies with new advisories once a day, including in repositories nobody has pushed to for a year. If one is already being exploited, it goes to the top of your list and spar posts it to Slack.</p>
     </div>
   </section>
@@ -184,7 +219,7 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding-block
   <section class="card sheet">
     <h2>One upgrade, nine repositories</h2>
     <div class="cols">
-      <p>If lodash is outdated in nine repositories, spar shows one upgrade with nine repositories under it. In the demo account below, 181 open issues come down to 30 fixes. Six of those are critical or already being exploited, so the home screen shows those six.</p>
+      <p>If lodash is outdated in nine repositories, spar shows one upgrade with nine repositories under it. In the demo account below, 183 open issues come down to 32 fixes. Six of those are critical or already being exploited, so the home screen shows those six.</p>
       <p>Next we’re adding the fixes themselves. spar will open pull requests using your own Claude key, with related fixes grouped together, because nobody wants a pull request per finding.</p>
     </div>
     <picture><source media="(max-width: 800px)" srcset="phone.webp" width="860" height="894"><img src="app.webp" width="2360" height="1400" alt="spar’s home screen, headed “6 fixes need you”, listing six fixes. Two are marked as exploited in the wild."></picture>
@@ -213,7 +248,7 @@ cd spar
 cp .env.example .env
 # fill in the three values in .env
 docker compose up -d --build</pre>
-        <p>Then connect GitHub, choose your repositories and merge the pull request spar opens in each one. The scans run in your own GitHub Actions and spar downloads the results. It never clones a repository, but it does keep the few lines each code finding points at, so it can show them to you. A domain needs a DNS record, and a server needs one install command.</p>
+        <p>Then connect GitHub and merge the pull requests. The scans run in your own GitHub Actions and spar downloads the results. It never clones a repository, but it does keep the few lines each code finding points at, so it can show them to you. A domain needs a DNS record, and a server needs one install command.</p>
         <p style="margin-top: 30px"><a class="button" href="https://github.com/swiftmade/spar">Get it on GitHub</a></p>
       </div>
     </div>

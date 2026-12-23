@@ -124,6 +124,27 @@ describe('domains', () => {
     expect(shop.assets[0]).toMatchObject({ type: 'domain', domain: { verified: true, lastError: null } });
   });
 
+  it('keeps the favicon the check found, serves it safely, and drops it when the site has none', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    const same = [finding('exposure.env', 'fail', 'critical'), finding('leak.stripe-key', 'fail', 'high', { fingerprint: 'sk_l…abcd' }), finding('leak.stripe-key', 'fail', 'high', { fingerprint: 'sk_l…wxyz' }), finding('transport.hsts', 'fail'), finding('dns.spf', 'fail', 'info')];
+    const icon = (content_type: string) => JSON.stringify({ kind: 'site.icon', icon: { content_type, data: Buffer.from(svg).toString('base64') } });
+    const version = async () => (await agent.get('/api/projects').expect(200)).body.projects[0].assets[0].icon;
+
+    scanOutput(icon('image/svg+xml'), ...same);
+    await checkNow();
+    expect(await version()).toMatch(/^[0-9a-f]{12}$/);
+    const res = await agent.get(`/api/domains/${id}/icon`).expect(200);
+    expect(res.headers['content-type']).toBe('image/svg+xml');
+    expect(res.headers['content-security-policy']).toContain('sandbox');
+    expect(res.body.toString()).toBe(svg);
+    await request(app.getHttpServer()).get(`/api/domains/${id}/icon`).expect(401);
+
+    scanOutput(icon('text/html'), ...same);
+    await checkNow();
+    expect(await version()).toBeNull();
+    await agent.get(`/api/domains/${id}/icon`).expect(404);
+  });
+
   it('marks what the next check no longer finds as fixed, and keeps ignored issues ignored', async () => {
     const hsts = (await issues()).find((i) => i.title === 'transport.hsts title')!;
     await agent.post(`/api/assets/${id}/issues/ignore`).send({ key: hsts.key, reason: 'behind a proxy that adds it' }).expect(201);

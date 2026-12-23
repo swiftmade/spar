@@ -20,6 +20,7 @@ Self-hosted: one Docker container with SQLite. Repository scans run in the user'
 
 ## Capabilities and Constraints
 - Runs trivy, opengrep and gitleaks; matches dependencies against OSV daily; ranks with CISA KEV and EPSS; own checks for domains and servers; comments on pull requests; Slack-compatible alerts.
+- Lists every package per repository with its license (lockfile, else deps.dev), flags AGPL- and GPL-like licenses as issues, and exports CycloneDX 1.6 SBOMs per repository or project. Server packages are not in it.
 - Not built yet: fix pull requests written by Claude with the user's own key.
 - Money: free to self-host; enterprises will pay for extras (single sign-on, audit logs). Core Apache-2.0, license file still missing. The GitHub repository is still private.
 
@@ -30,7 +31,7 @@ Self-hosted: one Docker container with SQLite. Repository scans run in the user'
 - Colour must not hurt to look at: a page drenched in the app's lime was rejected.
 
 ## Evidence on Hand
-Demo data (apps/server/scripts/demo-data.mjs): 181 open issues, 30 fixes, 6 urgent. Real app screenshots. No customers, testimonials or benchmarks; never invent them.
+Demo data (apps/server/scripts/demo-data.mjs): 183 open issues, 32 fixes, 6 urgent. Real app screenshots. No customers, testimonials or benchmarks; never invent them.
 
 ## Product Principles
 - Say what needs doing, and stay quiet otherwise.

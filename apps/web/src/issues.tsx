@@ -6,6 +6,7 @@ import { useAction, useAsset, useProjectIssues } from './queries';
 
 const KIND: Record<Finding['kind'], string> = {
   dependency: 'Dependency',
+  license: 'License',
   code: 'Code',
   secret: 'Secret',
   iac: 'Infrastructure',
@@ -158,7 +159,7 @@ function IssueQueue({
   );
 }
 
-const PLURAL: Record<AssetType, [one: string, many: string]> = {
+export const PLURAL: Record<AssetType, [one: string, many: string]> = {
   repository: ['repository', 'Repositories'],
   domain: ['domain', 'Domains'],
   host: ['server', 'Servers'],
@@ -174,7 +175,7 @@ export function FixScope({ fix }: { fix: Pick<Fix, 'assets' | 'projects'> }) {
   return (
     <>
       <span className="where">
-        {types.size === 1 && <AssetIcon type={first.type} size={13} />}
+        {types.size === 1 && <AssetIcon type={first.type} id={fix.assets.length === 1 ? first.id : undefined} size={13} />}
         {fix.assets.length === 1 ? first.name : `${fix.assets.length} ${types.size === 1 ? PLURAL[first.type][1].toLowerCase() : 'assets'}`}
       </span>
       {names.length > 0 && <span title={names.join(', ')}>{names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more projects` : names.join(', ')}</span>}
@@ -248,7 +249,7 @@ function IssueRow({ issue, showAsset }: { issue: Issue; showAsset: boolean }) {
           <span className="issue-meta">
             {showAsset && (
               <span className="where">
-                <AssetIcon type={issue.asset.type} size={13} />
+                <AssetIcon type={issue.asset.type} id={issue.asset.id} size={13} />
                 {issue.asset.name}
               </span>
             )}

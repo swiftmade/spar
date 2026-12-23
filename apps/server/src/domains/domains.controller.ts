@@ -1,8 +1,8 @@
-import { Body, ConflictException, Controller, Delete, HttpCode, NotFoundException, Param, ParseIntPipe, Post, Inject } from '@nestjs/common';
+import { Body, ConflictException, Controller, Delete, Get, Header, HttpCode, NotFoundException, Param, ParseIntPipe, Post, Inject, StreamableFile } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { DB, type Db } from '../db/db.module.js';
-import { assets, domains, projects } from '../db/schema.js';
+import { assets, domainIcons, domains, projects } from '../db/schema.js';
 import { parseBody } from '../validation.js';
 import { DomainsService } from './domains.service.js';
 
@@ -26,6 +26,20 @@ export class DomainsController {
     @Inject(DB) private readonly db: Db,
     private readonly domains: DomainsService,
   ) {}
+
+  /**
+   * The site's favicon. It comes from outside and may be an SVG, which can hold scripts: harmless in an <img>,
+   * and the policy keeps it harmless when someone opens the address itself.
+   */
+  @Get(':id/icon')
+  @Header('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+  @Header('x-content-type-options', 'nosniff')
+  @Header('cache-control', 'private, max-age=31536000, immutable')
+  icon(@Param('id', ParseIntPipe) id: number) {
+    const icon = this.db.select().from(domainIcons).where(eq(domainIcons.assetId, id)).get();
+    if (!icon) throw new NotFoundException();
+    return new StreamableFile(icon.data, { type: icon.contentType });
+  }
 
   /** Adds a domain, optionally straight into a project. It is checked once its TXT record is verified. */
   @Post()

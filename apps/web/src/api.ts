@@ -28,6 +28,8 @@ export interface AssetSummary {
   id: number;
   type: AssetType;
   name: string;
+  /** Domains: their favicon's version; null without one. */
+  icon: string | null;
   openIssues: SeverityCounts;
   lastScanAt: string | null;
   repository: Pick<Repo, 'setupStatus' | 'setupPrUrl' | 'setupError' | 'active'> | null;
@@ -52,8 +54,8 @@ export interface ProjectsPage {
 
 export interface Finding {
   id: number;
-  /** dependency, code, secret, iac: from repository scans. web, tls, dns: from checking a domain. */
-  kind: 'dependency' | 'code' | 'secret' | 'iac' | 'web' | 'tls' | 'dns' | 'host';
+  /** dependency, license, code, secret, iac: from repository scans. web, tls, dns: from checking a domain. */
+  kind: 'dependency' | 'license' | 'code' | 'secret' | 'iac' | 'web' | 'tls' | 'dns' | 'host';
   tool: string;
   ruleId: string;
   title: string;
@@ -149,6 +151,22 @@ export interface AssetPage {
   pullRequests: Array<{ number: number; url: string; newCount: number; fixedCount: number; updatedAt: string }>;
   intelError: string | null;
   issues: Issue[];
+}
+
+/** A package in one of a repository's lockfiles. */
+export interface Package {
+  id: number;
+  /** trivy's package type: npm, pip, gomod… */
+  type: string;
+  /** The lockfile or manifest it is in. */
+  target: string;
+  name: string;
+  version: string;
+  direct: boolean;
+  /** Null: not known. */
+  licenses: string[] | null;
+  /** What the license can ask of your own code: when used over a network (AGPL), or when distributed (GPL). */
+  copyleft: 'network' | 'distribution' | null;
 }
 
 export interface MaintenanceWindow {
@@ -251,6 +269,7 @@ export const api = {
   overview: () => call<Overview>('GET', '/api/overview'),
 
   asset: (id: number, status: FindingStatus) => call<AssetPage>('GET', `/api/assets/${id}?status=${status}`),
+  packages: (assetId: number) => call<Package[]>('GET', `/api/assets/${assetId}/packages`),
   scanAsset: (id: number) => call('POST', `/api/assets/${id}/scan`),
   /** Acts on a whole issue: every finding in it (a package's CVEs share one decision). */
   ignoreIssue: (assetId: number, key: string, reason: string) => call('POST', `/api/assets/${assetId}/issues/ignore`, { key, reason }),

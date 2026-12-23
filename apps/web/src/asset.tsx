@@ -3,16 +3,17 @@ import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { api, type AssetPage as Page, type HostFacts, type MaintenanceWindow } from './api';
 import { ago, healthOfPage } from './health';
 import { AssetIssues } from './issues';
+import { Packages } from './packages';
 import { PageHeader } from './pages';
 import { AssetIcon, ASSET_LABEL, Copy, Fact, Menu, Section, Status, Tabs } from './primitives';
 import { useAction, useAsset, useProjects } from './queries';
 import { freshKeys } from './shown-keys';
 
-type Tab = 'issues' | 'details' | 'setup';
+type Tab = 'issues' | 'packages' | 'details' | 'setup';
 
 /**
  * Every asset, whatever its type, on the same page: who it is and whether spar is watching it, then Issues,
- * Details (what spar knows about it) and Setup (what connects it to spar). Types differ only inside tabs.
+ * Packages (repositories only), Details (what spar knows about it) and Setup (what connects it to spar). Types differ only inside tabs.
  */
 export function AssetPage({ assetId, tab }: { assetId: number; tab: Tab | null }) {
   const query = useAsset(assetId, 'open');
@@ -34,7 +35,7 @@ export function AssetPage({ assetId, tab }: { assetId: number; tab: Tab | null }
       <PageHeader
         crumb={
           <>
-            <AssetIcon type={asset.type} size={13} /> {ASSET_LABEL[asset.type]}
+            <AssetIcon type={asset.type} id={asset.id} size={13} /> {ASSET_LABEL[asset.type]}
           </>
         }
         title={asset.name}
@@ -80,6 +81,7 @@ export function AssetPage({ assetId, tab }: { assetId: number; tab: Tab | null }
         onChange={go}
         tabs={[
           { id: 'issues', label: `Issues${page.issues.length ? ` ${page.issues.length}` : ''}` },
+          ...(asset.type === 'repository' ? [{ id: 'packages' as const, label: 'Packages' }] : []),
           { id: 'details', label: 'Details' },
           { id: 'setup', label: 'Setup', attention: needsSetup },
         ]}
@@ -92,6 +94,7 @@ export function AssetPage({ assetId, tab }: { assetId: number; tab: Tab | null }
         ) : (
           <AssetIssues assetId={assetId} empty="Nothing open." />
         ))}
+      {current === 'packages' && <Packages assetId={assetId} />}
       {current === 'details' && <Details page={page} />}
       {current === 'setup' && <Setup page={page} />}
     </div>

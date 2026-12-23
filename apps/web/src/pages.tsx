@@ -1,8 +1,8 @@
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { GitHubConnect } from './add';
-import { api, type AssetSummary, type Overview, type ProjectRef, type ProjectsPage } from './api';
+import { api, type AssetSummary, type AssetType, type Overview, type ProjectRef, type ProjectsPage } from './api';
 import { healthOfSummary, type HealthState } from './health';
-import { FixScope, type Focus, ScopeIssues } from './issues';
+import { FixScope, type Focus, PLURAL, ScopeIssues } from './issues';
 import { ASSET_LABEL, AssetIcon, Counts, inline, Menu, Status } from './primitives';
 import { useAction, useGitHub, useOverview, useProjects } from './queries';
 
@@ -175,9 +175,9 @@ export function AssetRows({ assets, projectNames, onRemove }: { assets: AssetSum
         return (
           <li key={a.id} className="asset-row">
             <a className="asset-link" href={`#/assets/${a.id}${h.state === 'setup' || h.state === 'problem' ? '/setup' : ''}`}>
-              <AssetIcon type={a.type} />
+              <AssetIcon type={a.type} id={a.id} />
               <span className="asset-name">{a.name}</span>
-              <span className="asset-type">{ASSET_LABEL[a.type]}</span>
+              <span className="sr-only">{ASSET_LABEL[a.type]}</span>
             </a>
             {projectNames && <span className="asset-projects">{(projectNames.get(a.id) ?? []).join(', ')}</span>}
             <Status health={h} />
@@ -196,14 +196,26 @@ export function AssetRows({ assets, projectNames, onRemove }: { assets: AssetSum
 
 export function AssetsPage() {
   const projects = useProjects();
+  const [type, setType] = useState<AssetType | null>(null);
   if (!projects.data) return <div className="page loading" />;
   const assets = distinctAssets(projects.data);
+  const types = (Object.keys(PLURAL) as AssetType[]).filter((t) => assets.some((a) => a.type === t));
+  const shown = type && types.includes(type) ? type : null; // the last asset of a type can be removed while it is selected
   const names = new Map<number, string[]>();
   for (const p of projects.data.projects) for (const a of p.assets) names.set(a.id, [...(names.get(a.id) ?? []), p.name]);
   return (
     <div className="page">
       <PageHeader title="Assets" sub="Everything spar watches. Add more with + Add." />
-      {assets.length === 0 ? <div className="empty">Nothing yet.</div> : <AssetRows assets={assets} projectNames={names} />}
+      {types.length > 1 && (
+        <div className="segmented asset-types" role="group" aria-label="Filter by type">
+          {[null, ...types].map((t) => (
+            <button key={t ?? 'all'} aria-pressed={t === shown} className={t === shown ? 'on' : ''} onClick={() => setType(t)}>
+              {t ? PLURAL[t][1] : 'All'} <span className="hint">{t ? assets.filter((a) => a.type === t).length : assets.length}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {assets.length === 0 ? <div className="empty">Nothing yet.</div> : <AssetRows assets={shown ? assets.filter((a) => a.type === shown) : assets} projectNames={names} />}
     </div>
   );
 }
@@ -218,6 +230,8 @@ export function ProjectPage({ project }: { project: Exclude<ProjectRef, 'all'> }
   const page = projects.data;
   const current = project === 'unassigned' ? { id: null, name: 'Not in a project', assets: page.unassigned.assets } : page.projects.find((p) => p.id === project);
   if (!current) return <p className="notice bad">This project does not exist (any more).</p>;
+  const repos = current.assets.filter((a) => a.type === 'repository');
+  const scanned = repos.filter((a) => a.lastScanAt);
   const others = distinctAssets(page).filter((a) => !current.assets.some((c) => c.id === a.id));
   return (
     <div className="page">
@@ -230,6 +244,7 @@ export function ProjectPage({ project }: { project: Exclude<ProjectRef, 'all'> }
               {others.length > 0 && <AddExisting projectId={current.id} candidates={others} />}
               <Menu
                 items={[
+                  ...(scanned.length > 0 ? [{ label: `Download SBOM${scanned.length < repos.length ? ` (${scanned.length} of ${repos.length} repositories scanned)` : ''}`, onSelect: () => (location.href = `/api/projects/${current.id}/sbom`) }] : []),
                   { label: 'Rename', onSelect: () => setRenaming(true) },
                   {
                     label: 'Delete project',

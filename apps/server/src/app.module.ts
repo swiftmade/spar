@@ -15,6 +15,8 @@ import { ReviewService } from './reviews/review.service.js';
 import { AssetsController } from './scans/assets.controller.js';
 import { FreshnessService } from './advisories/freshness.service.js';
 import { OsvService } from './advisories/osv.service.js';
+import { LicensesService } from './licenses/licenses.service.js';
+import { PackagesController } from './packages/packages.controller.js';
 import { AlertsService } from './alerts/alerts.service.js';
 import { DomainsController } from './domains/domains.controller.js';
 import { EolService } from './hosts/eol.service.js';
@@ -49,7 +51,7 @@ export class AppModule {
     return {
       module: AppModule,
       imports: [CoreModule.forRoot(config), DbModule, ...web],
-      controllers: [HealthController, AuthController, SettingsController, GitHubController, AssetsController, ProjectsController, OverviewController, DomainsController, HostsController, AgentController],
+      controllers: [HealthController, AuthController, SettingsController, GitHubController, AssetsController, PackagesController, ProjectsController, OverviewController, DomainsController, HostsController, AgentController],
       providers: [
         AuthService,
         SettingsService,
@@ -63,6 +65,7 @@ export class AppModule {
         DomainsService,
         HostsService,
         OsvService,
+        LicensesService,
         AlertsService,
         FreshnessService,
         EolService,

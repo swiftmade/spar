@@ -44,6 +44,8 @@ export interface InventoryPackage {
   name: string;
   version: string;
   direct: boolean;
+  purl?: string | null;
+  licenses?: string[] | null;
 }
 
 const MAX_PACKAGES = 100_000;
@@ -65,7 +67,7 @@ const trivySchema = z.object({
         Target: z.string(),
         Type: z.string().optional(),
         Packages: z
-          .array(z.object({ Name: z.string().max(500), Version: z.string().max(200).optional(), Relationship: z.string().optional() }))
+          .array(z.object({ Name: z.string().max(500), Version: z.string().max(200).optional(), Relationship: z.string().optional(), Identifier: z.object({ PURL: z.string().max(1000).optional() }).optional(), Licenses: z.array(z.string().max(500)).max(50).nullish() }))
           .nullish(),
         Vulnerabilities: z
           .array(
@@ -186,7 +188,8 @@ function inventoryOf(report: TrivyReport): InventoryPackage[] {
   for (const r of report.Results ?? []) {
     for (const p of r.Packages ?? []) {
       if (!r.Type || !p.Version) continue;
-      out.push({ type: r.Type, target: r.Target, name: p.Name, version: p.Version, direct: p.Relationship === 'direct' || p.Relationship === 'root' });
+      if (p.Relationship === 'root' || p.Relationship === 'workspace') continue; // the project itself, not something it uses
+      out.push({ type: r.Type, target: r.Target, name: p.Name, version: p.Version, direct: p.Relationship === 'direct', purl: p.Identifier?.PURL ?? null, licenses: p.Licenses?.length ? p.Licenses : null });
     }
   }
   if (out.length > MAX_PACKAGES) throw new Error(`The results list more than ${MAX_PACKAGES} packages.`);

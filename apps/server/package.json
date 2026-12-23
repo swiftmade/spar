@@ -22,6 +22,8 @@
     "fflate": "^0.8.4",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "spdx-expression-parse": "^5.0.0",
+    "spdx-license-ids": "^3.0.24",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -30,6 +32,7 @@
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.6",
     "@types/node": "^24.19.5",
+    "@types/spdx-expression-parse": "^4.0.0",
     "@types/supertest": "^7.2.1",
     "drizzle-kit": "^0.31.11",
     "supertest": "^7.3.2",

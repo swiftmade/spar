@@ -185,7 +185,7 @@ describe('M1: deploy, set up, connect GitHub, open setup PRs', () => {
     it('redirects at once, even without a spar session, and syncs in the background', async () => {
       const res = await request(app.getHttpServer()).get('/api/github/installed?installation_id=1&setup_action=install');
       expect(res.status).toBe(302);
-      expect(res.headers.location).toBe('/');
+      expect(res.headers.location).toBe('/?github_installed=1');
       await sync.whenIdle();
 
       const [inst] = (await status()).installations;

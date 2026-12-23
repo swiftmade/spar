@@ -1,5 +1,5 @@
 import { ConflictException, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Patch, Post, Put, Query, Body } from '@nestjs/common';
-import { and, asc, count, eq, isNotNull, max, notInArray } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNotNull, max, notInArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { DB, type Db } from '../db/db.module.js';
 import { assetProjects, assets, domainIcons, domains, findings, hosts, FINDING_STATUSES, LICENSE_USES, OTHER_EVENTS, projects, repositories, scanRuns } from '../db/schema.js';
@@ -20,6 +20,9 @@ const licensesBody = z
   .object({ use: z.enum(LICENSE_USES), allowed: licenseList, denied: licenseList })
   .refine((b) => !b.allowed.some((l) => b.denied.includes(l)), 'A license cannot be both allowed and not allowed.');
 const projectBody = z.object({ name: z.string().trim().min(1, 'Give the project a name').max(80) });
+const assetIds = z.array(z.number().int()).max(10_000);
+const newProjectBody = projectBody.extend({ assetIds: assetIds.default([]) });
+const assetsBody = z.object({ assetIds });
 const statusQuery = z.enum([...FINDING_STATUSES, 'auto']).catch('open');
 const projectParam = z.union([z.literal(UNASSIGNED), z.literal(ALL), z.coerce.number().int().positive()]);
 
@@ -44,6 +47,7 @@ export class ProjectsController {
           setupPrUrl: repositories.setupPrUrl,
           setupError: repositories.setupError,
           active: repositories.active,
+          archived: repositories.archived,
         })
         .from(repositories)
         .all()
@@ -57,6 +61,17 @@ export class ProjectsController {
         .groupBy(scanRuns.assetId)
         .all()
         .map((r) => [r.assetId, r.at]),
+    );
+    // Runs that left nothing usable, newest last. A cancelled run is followed by the one that replaced it.
+    const failedRun = new Map(
+      this.db
+        .select({ assetId: scanRuns.assetId, url: scanRuns.htmlUrl, note: scanRuns.note, status: scanRuns.status })
+        .from(scanRuns)
+        .where(and(inArray(scanRuns.status, ['failed', 'no_results']), notInArray(scanRuns.event, OTHER_EVENTS)))
+        .orderBy(asc(scanRuns.id))
+        .all()
+        .filter((r) => !r.note?.includes('(cancelled)'))
+        .map((r) => [r.assetId, { url: r.url, note: r.status === 'failed' ? r.note : null }]),
     );
     const domainByAsset = new Map(
       this.db
@@ -87,6 +102,8 @@ export class ProjectsController {
       notAffected: notAffected.get(a.id) ?? 0,
       lastScanAt: lastScan.get(a.id) ?? domainByAsset.get(a.id)?.lastCheckedAt ?? hostByAsset.get(a.id)?.lastReportAt ?? null,
       repository: repoByAsset.get(a.id) ?? null,
+      /** Why a repository has no first scan yet, when one ran and failed. */
+      failedRun: lastScan.has(a.id) ? null : (failedRun.get(a.id) ?? null),
       domain: domainOf(domainByAsset.get(a.id)),
       host: hostByAsset.has(a.id) ? hostState(hostByAsset.get(a.id)!.lastReportAt) : null,
     }));
@@ -113,8 +130,16 @@ export class ProjectsController {
 
   @Post()
   create(@Body() body: unknown) {
-    const { name } = parseBody(projectBody, body);
-    return this.unique(() => this.db.insert(projects).values({ name }).returning().get());
+    const { name, assetIds } = parseBody(newProjectBody, body);
+    const project = this.unique(() =>
+      this.db.transaction((tx) => {
+        const row = tx.insert(projects).values({ name }).returning().get();
+        this.link(tx, row.id, assetIds);
+        return row;
+      }),
+    );
+    this.licenses.reapply(assetIds);
+    return project;
   }
 
   @Patch(':id')
@@ -147,6 +172,25 @@ export class ProjectsController {
     return this.db.select({ id: assetProjects.assetId }).from(assetProjects).where(eq(assetProjects.projectId, id)).all().map((a) => a.id);
   }
 
+  /** Adds several assets at once: all of them, or none. */
+  @Post(':id/assets')
+  @HttpCode(204)
+  addAssets(@Param('id') id: string, @Body() body: unknown) {
+    const { assetIds } = parseBody(assetsBody, body);
+    if (!this.db.select({ id: projects.id }).from(projects).where(eq(projects.id, Number(id))).get()) throw new NotFoundException();
+    this.db.transaction((tx) => this.link(tx, Number(id), assetIds));
+    this.licenses.reapply(assetIds);
+  }
+
+  /** Servers can be shared by projects. Anything else is in one, so it leaves the project it was in. */
+  private link(tx: Pick<Db, 'select' | 'insert' | 'delete'>, projectId: number, assetIds: number[]) {
+    const types = new Map(tx.select({ id: assets.id, type: assets.type }).from(assets).all().map((a) => [a.id, a.type]));
+    if (assetIds.some((id) => !types.has(id))) throw new NotFoundException('One of these assets is no longer in spar.');
+    const single = assetIds.filter((id) => types.get(id) !== 'host');
+    tx.delete(assetProjects).where(inArray(assetProjects.assetId, single)).run();
+    for (const assetId of assetIds) tx.insert(assetProjects).values({ projectId, assetId }).onConflictDoNothing().run();
+  }
+
   @Put(':id/assets/:assetId')
   @HttpCode(204)
   addAsset(@Param('id') id: string, @Param('assetId') assetId: string) {
@@ -175,8 +219,8 @@ export class ProjectsController {
     const scope = parsed.data;
     const project = typeof scope === 'number' ? this.db.select({ id: projects.id, name: projects.name }).from(projects).where(eq(projects.id, scope)).get() : null;
     if (typeof scope === 'number' && !project) throw new NotFoundException();
-    const { issues, autoIgnored } = this.issues.page({ assets: this.issues.scopeOf(scope) }, statusQuery.parse(status));
-    return { project: project ?? null, issues, autoIgnored, fixes: groupFixes(issues) };
+    const { issues, ...counts } = this.issues.page({ assets: this.issues.scopeOf(scope) }, statusQuery.parse(status));
+    return { project: project ?? null, issues, ...counts, fixes: groupFixes(issues) };
   }
 
   private unique<T>(write: () => T): T {

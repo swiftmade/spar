@@ -44,13 +44,34 @@ export class IssuesService {
     );
   }
 
-  /** The issues of a view, and how many spar has put aside, by reason. */
+  /** The issues of a view; how many spar has put aside, by reason; and where every issue in scope stands, whatever the view. */
   page(scope: IssueScope, view: IssueView) {
     const live = this.grouped(scope, 'open');
     const aside = live.filter((i) => i.autoReason);
     const autoIgnored: Partial<Record<AutoReason, number>> = {};
     for (const i of aside) autoIgnored[i.autoReason!] = (autoIgnored[i.autoReason!] ?? 0) + 1;
-    return { issues: view === 'auto' ? aside : view === 'open' ? live.filter((i) => !i.autoReason) : this.grouped(scope, view), autoIgnored };
+    const open = live.filter((i) => !i.autoReason);
+    const severities: Partial<Record<Severity, number>> = {};
+    for (const i of open) severities[i.severity] = (severities[i.severity] ?? 0) + 1;
+    return {
+      issues: view === 'auto' ? aside : view === 'open' ? open : this.grouped(scope, view),
+      autoIgnored,
+      standing: { open: severities, autoIgnored: aside.length, ...this.settled(scope) },
+    };
+  }
+
+  /** Issues nobody has to act on, each once: with something still open it is not one, with something ignored it is not fixed. */
+  private settled(scope: IssueScope) {
+    const rows = this.db.selectDistinct({ assetId: findings.assetId, issueKey: findings.issueKey, status: findings.status }).from(findings).where(this.where(scope)).all();
+    let ignored = 0;
+    let fixed = 0;
+    for (const group of Map.groupBy(rows, (r) => `${r.assetId}:${r.issueKey}`).values()) {
+      const has = (s: FindingStatus) => group.some((r) => r.status === s);
+      if (has('open')) continue;
+      if (has('ignored')) ignored++;
+      else fixed++;
+    }
+    return { ignored, fixed };
   }
 
   /** Issues in scope, most urgent first: known exploited, then severity, then likelihood of exploitation. */

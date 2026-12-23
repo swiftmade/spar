@@ -1,12 +1,14 @@
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { LicenseRulesDialog } from './licenses';
-import { GitHubConnect } from './add';
+import { AddDialog, AddRepositories, GitHubConnect } from './add';
 import { api, type AssetSummary, type AssetType, type AutoReason, type IssueView, type Overview, type ProjectRef, type ProjectsPage, type SeverityCounts } from './api';
 import { healthOfSummary, type HealthState } from './health';
 import { FixScope, type Focus, PLURAL, ScopeIssues } from './issues';
 import { ASSET_LABEL, AssetIcon, Counts, inline, Menu, SEVERITIES, Status } from './primitives';
 import { AUTO_LABEL } from './panel';
-import { distinctAssets, useAction, useGitHub, useOverview, useProjects } from './queries';
+import { AddAssetsDialog, RenameProjectDialog } from './projects';
+import { distinctAssets, useAction, useGitHub, useOverview, useProjects, useSetupSync } from './queries';
+import { useUrlState } from './url-state';
 
 export function PageHeader({ title, sub, actions, crumb }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; crumb?: ReactNode }) {
   return (
@@ -24,40 +26,64 @@ export function PageHeader({ title, sub, actions, crumb }: { title: ReactNode; s
 
 /**
  * Home answers one question: does anything need me, and can I trust that answer? Alerts carry the news; this
- * is where someone decides to act or close the tab. So: the week in four numbers, a verdict, the few fixes behind
- * it, and what spar cannot see (only if there is something). It is no longer with fifty assets than with four.
+ * is where someone decides to act or close the tab. So: the week in four numbers, what is left to set up, a
+ * verdict, the few fixes behind it, and what spar cannot see. Until spar has looked at something there are no numbers
+ * to show and no "nothing needs you" to say: only the steps that get it looking.
  */
 export function HomePage() {
   const projects = useProjects();
   const overview = useOverview();
   const github = useGitHub();
+  const assets = projects.data ? distinctAssets(projects.data) : [];
+  const health = new Map(assets.map((a) => [a.id, healthOfSummary(a)]));
+  const inState = (...states: HealthState[]) => assets.filter((a) => states.includes(health.get(a.id)!.state));
+  const todo = [...inState('problem'), ...inState('setup')];
+  const waiting = inState('waiting');
+  const looked = assets.some((a) => a.lastScanAt);
+  useSetupSync(!!github.data?.app && [...todo, ...waiting].some((a) => a.repository) || (assets.length === 0 && !!github.data?.app), !looked);
+
   const error = projects.error ?? overview.error;
   if (!projects.data || !overview.data) return error ? <p className="notice bad">{error.message}</p> : <div className="page loading" />;
-  const assets = distinctAssets(projects.data);
   if (assets.length === 0) return <Welcome githubConnected={!!github.data?.app} />;
   const { urgent, open, severities, autoIgnored, week, alerts } = overview.data;
   const aside = (Object.entries(autoIgnored) as Array<[AutoReason, number]>).sort((a, b) => b[1] - a[1]);
-  const blind = assets.filter((a) => healthOfSummary(a).state !== 'watching');
+  const stale = inState('stale');
+  const steps = [...todo, ...waiting];
   const more = urgent.count - urgent.fixes.length;
 
   return (
     <div className="page home">
-      <ul className="stats">
-        <Stat href="#/issues" label="Open" n={open}>
-          <SeverityBar counts={severities} />
-        </Stat>
-        <Stat href="#/issues/new" label="New" n={week.new}>
-          this week
-        </Stat>
-        <Stat href="#/issues/fixed" label="Fixed" n={week.fixed}>
-          this week
-        </Stat>
-        <Stat href="#/issues/auto" label="Auto-ignored" n={aside.reduce((sum, [, n]) => sum + n, 0)}>
-          {aside.length ? `mostly ${AUTO_LABEL[aside[0][0]]}` : 'nothing put aside'}
-        </Stat>
-      </ul>
+      {looked && (
+        <ul className="stats">
+          <Stat href="#/issues" label="Open" n={open}>
+            <SeverityBar counts={severities} />
+          </Stat>
+          <Stat href="#/issues/new" label="New" n={week.new}>
+            this week
+          </Stat>
+          <Stat href="#/issues/fixed" label="Fixed" n={week.fixed}>
+            this week
+          </Stat>
+          <Stat href="#/issues/auto" label="Auto-ignored" n={aside.reduce((sum, [, n]) => sum + n, 0)}>
+            {aside.length ? `mostly ${AUTO_LABEL[aside[0][0]]}` : 'nothing put aside'}
+          </Stat>
+        </ul>
+      )}
+      {urgent.count > 0 && <NextSteps assets={steps} title="Not set up yet" />}
       <h1 className="verdict">
-        {urgent.count === 1 ? '1 fix needs you.' : urgent.count > 1 ? `${urgent.count} fixes need you.` : blind.length > 0 ? 'Nothing needs you, as far as spar can see.' : 'Nothing needs you.'}
+        {urgent.count > 0
+          ? urgent.count === 1
+            ? '1 fix needs you.'
+            : `${urgent.count} fixes need you.`
+          : todo.length > 0
+            ? stepsTitle(todo)
+            : !looked
+              ? waiting.length > 0
+                ? 'Waiting for the first results.'
+                : 'spar isn’t watching anything yet.'
+              : waiting.length + stale.length > 0
+                ? 'Nothing needs you, as far as spar can see.'
+                : 'Nothing needs you.'}
       </h1>
       {urgent.count > 0 ? (
         <>
@@ -80,14 +106,81 @@ export function HomePage() {
             </p>
           )}
         </>
-      ) : (
+      ) : looked ? (
         <p className="verdict-sub">
-          {open === 0 ? 'No open issues.' : `${open} open ${open === 1 ? 'issue' : 'issues'}, none critical or exploited in the wild.`}
-          {blind.length === 0 && ` spar is watching ${assets.length === 1 ? 'your asset' : `all ${assets.length} assets`}.`}
+          {open === 0 ? 'No open issues' : `${open} open ${open === 1 ? 'issue' : 'issues'}, none critical or exploited in the wild`}
+          {todo.length + waiting.length > 0 ? ' in what spar has looked at so far.' : '.'}
+          {todo.length + waiting.length + stale.length === 0 && ` spar is watching ${assets.length === 1 ? 'your asset' : `all ${assets.length} assets`}.`}
+        </p>
+      ) : todo.some(isPullRequest) ? (
+        <p className="verdict-sub">Each pull request adds one file: the workflow that runs spar’s scans in your GitHub Actions. The first scan starts when you merge it.</p>
+      ) : waiting.length > 0 && todo.length === 0 ? (
+        <p className="verdict-sub">You don’t need to do anything. The results show up here when spar has them.</p>
+      ) : todo.length === 0 ? (
+        <p className="verdict-sub">
+          Your repositories are left out, because they are archived or their setup pull request was closed. <a href="#/assets">See them →</a>
+        </p>
+      ) : null}
+      {urgent.count === 0 && <NextSteps assets={steps} />}
+      {looked && <BlindSpots blind={stale} total={assets.length} alerts={alerts} />}
+    </div>
+  );
+}
+
+const isPullRequest = (a: AssetSummary) => healthOfSummary(a).state === 'setup' && !!a.repository;
+
+function stepsTitle(todo: AssetSummary[]): string {
+  const n = todo.length;
+  if (todo.every(isPullRequest)) return n === 1 ? 'Merge 1 pull request to start scanning.' : `Merge ${n} pull requests to start scanning.`;
+  const what = todo.some((a) => healthOfSummary(a).state === 'problem') ? 'attention' : 'setting up';
+  return n === 1 ? `1 asset needs ${what}.` : `${n} assets need ${what}.`;
+}
+
+/** What stands between an asset and its first result, each with the one thing to do about it. */
+function NextSteps({ assets, title }: { assets: AssetSummary[]; title?: string }) {
+  const SHOWN = 8;
+  if (assets.length === 0) return null;
+  return (
+    <section className="next-steps">
+      {title && <h2>{title}</h2>}
+      <ul className="rows">
+        {assets.slice(0, SHOWN).map((a) => (
+          <li key={a.id} className="next-step">
+            <div>
+              <a className="next-step-name" href={`#/assets/${a.id}/setup`}>
+                <AssetIcon type={a.type} id={a.id} />
+                {a.name}
+              </a>
+              {/* A pull request to merge says it all with its button. */}
+              {!isPullRequest(a) && <Status health={healthOfSummary(a)} />}
+            </div>
+            <NextStep asset={a} />
+          </li>
+        ))}
+      </ul>
+      {assets.length > SHOWN && (
+        <p className="more">
+          <a href="#/assets">{assets.length - SHOWN} more →</a>
         </p>
       )}
-      <BlindSpots blind={blind} total={assets.length} alerts={alerts} />
-    </div>
+    </section>
+  );
+}
+
+function NextStep({ asset: a }: { asset: AssetSummary }) {
+  const { state } = healthOfSummary(a);
+  const github = (href: string, label: string, primary = false) => (
+    <a className={`button small ${primary ? 'primary' : 'secondary'}`} href={href} target="_blank" rel="noreferrer">
+      {label} ↗
+    </a>
+  );
+  if (a.failedRun && state === 'problem') return github(a.failedRun.url, 'See the run');
+  if (isPullRequest(a)) return github(a.repository!.setupPrUrl!, 'Review and merge', true);
+  if (state === 'waiting') return a.repository?.active ? github(`https://github.com/${a.name}/actions/workflows/spar.yml`, 'See it on GitHub') : null;
+  return (
+    <a className={`button small ${state === 'setup' ? 'primary' : 'secondary'}`} href={`#/assets/${a.id}/setup`}>
+      {state === 'problem' ? 'See what’s wrong' : a.domain ? 'Show the DNS record' : 'Show the install command'}
+    </a>
   );
 }
 
@@ -115,11 +208,9 @@ function SeverityBar({ counts }: { counts: SeverityCounts }) {
   );
 }
 
-/** Why "nothing needs you" might be wrong: assets spar is not watching, and alerts that do not arrive. */
+/** Why "nothing needs you" might be wrong: assets spar stopped hearing from, and alerts that do not arrive. */
 function BlindSpots({ blind, total, alerts }: { blind: AssetSummary[]; total: number; alerts: Overview['alerts'] }) {
   const decline = useAction(api.declineAlerts);
-  const states = blind.map((a) => healthOfSummary(a).state);
-  const n = (s: HealthState) => states.filter((x) => x === s).length;
   const lines: ReactNode[] = [];
   if (blind.length > 0) {
     lines.push(
@@ -129,14 +220,14 @@ function BlindSpots({ blind, total, alerts }: { blind: AssetSummary[]; total: nu
           ? blind.map((a, i) => (
               <span key={a.id}>
                 {i > 0 && ', '}
-                <a href={`#/assets/${a.id}/setup`}>{a.name}</a> ({healthOfSummary(a).label.replace(/^\w(?!erver Agent)/, (c) => c.toLowerCase())})
+                <a href={`#/assets/${a.id}/setup`}>{a.name}</a> ({healthOfSummary(a).detail})
               </span>
             ))
-          : [n('setup') && `${n('setup')} waiting for setup`, n('stale') && `${n('stale')} gone quiet`, n('problem') && `${n('problem')} failing`].filter(Boolean).join(', ')}
+          : 'they have gone quiet.'}
         {blind.length > 3 && (
           <>
             {' '}
-            <a href="#/assets">see them →</a>
+            <a href="#/assets">See them →</a>
           </>
         )}
       </span>,
@@ -181,26 +272,55 @@ export function IssuesPage({ focus, view, openFix }: { focus: Focus; view: Issue
 }
 
 function Welcome({ githubConnected }: { githubConnected: boolean }) {
+  const [adding, setAdding] = useState<'domain' | 'host' | null>(null);
+  if (githubConnected && FROM_GITHUB.installed) {
+    return (
+      <div className="page welcome">
+        <h1 className="verdict">Getting your repositories from GitHub.</h1>
+        <p className="verdict-sub">They show up here in a moment, and spar opens a pull request in each.</p>
+        <p className="hint">
+          Nothing after a minute? <a href="#/settings">Check which repositories you chose</a>.
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="page welcome">
       <PageHeader title="Welcome to spar" sub="Add what you want watched. Most teams start with their repositories." />
+      {FROM_GITHUB.error && <p className="notice bad">{FROM_GITHUB.error}</p>}
       <div className="welcome-grid">
         <div className="welcome-card">
           <h3>Repositories</h3>
           <p className="hint">Dependencies, code and leaked secrets, scanned in your GitHub Actions. spar never clones your code; it keeps only the lines a finding points at.</p>
-          {githubConnected ? <p className="hint">Use + Add to choose repositories.</p> : <GitHubConnect />}
+          {githubConnected ? <AddRepositories /> : <GitHubConnect />}
         </div>
         <div className="welcome-card">
           <h3>Domains and servers</h3>
           <p className="hint">Headers, TLS and exposed files checked from outside; servers report from inside with spar’s Server Agent.</p>
-          <p className="hint">Use + Add in the sidebar.</p>
+          <div className="row-actions">
+            <button className="secondary" onClick={() => setAdding('domain')}>
+              Add a domain
+            </button>
+            <button className="secondary" onClick={() => setAdding('host')}>
+              Add a server
+            </button>
+          </div>
         </div>
       </div>
+      {adding && <AddDialog initial={adding} onClose={() => setAdding(null)} />}
     </div>
   );
 }
 
-const ORDER: Record<HealthState, number> = { problem: 0, setup: 1, stale: 2, watching: 3 };
+/** What GitHub's redirect back to spar said, read once and taken out of the address. */
+const FROM_GITHUB = (() => {
+  const q = new URLSearchParams(location.search);
+  const said = { error: q.get('github_error'), installed: q.has('github_installed') };
+  if (said.error || said.installed) history.replaceState(null, '', location.pathname + location.hash);
+  return said;
+})();
+
+const ORDER: Record<HealthState, number> = { problem: 0, setup: 1, stale: 2, waiting: 3, watching: 4, off: 5 };
 
 /** Assets as rows: what it is, whether spar is watching it, what is open. Needing attention first. */
 export function AssetRows({ assets, projectNames, onRemove }: { assets: AssetSummary[]; projectNames?: Map<number, string[]>; onRemove?: (a: AssetSummary) => void }) {
@@ -233,11 +353,11 @@ export function AssetRows({ assets, projectNames, onRemove }: { assets: AssetSum
 
 export function AssetsPage() {
   const projects = useProjects();
-  const [type, setType] = useState<AssetType | null>(null);
+  const [type, setType] = useUrlState('type');
   if (!projects.data) return <div className="page loading" />;
   const assets = distinctAssets(projects.data);
   const types = (Object.keys(PLURAL) as AssetType[]).filter((t) => assets.some((a) => a.type === t));
-  const shown = type && types.includes(type) ? type : null; // the last asset of a type can be removed while it is selected
+  const shown = types.find((t) => t === type) ?? null; // the last asset of a type can be removed while it is selected
   const names = new Map<number, string[]>();
   for (const p of projects.data.projects) for (const a of p.assets) names.set(a.id, [...(names.get(a.id) ?? []), p.name]);
   return (
@@ -246,7 +366,7 @@ export function AssetsPage() {
       {types.length > 1 && (
         <div className="segmented asset-types" role="group" aria-label="Filter by type">
           {[null, ...types].map((t) => (
-            <button key={t ?? 'all'} aria-pressed={t === shown} className={t === shown ? 'on' : ''} onClick={() => setType(t)}>
+            <button key={t ?? 'all'} aria-pressed={t === shown} className={t === shown ? 'on' : ''} onClick={() => setType(t ?? '')}>
               {t ? PLURAL[t][1] : 'All'} <span className="hint">{t ? assets.filter((a) => a.type === t).length : assets.length}</span>
             </button>
           ))}
@@ -262,6 +382,7 @@ export function ProjectPage({ project }: { project: Exclude<ProjectRef, 'all'> }
   const projects = useProjects();
   const [renaming, setRenaming] = useState(false);
   const [licensing, setLicensing] = useState(false);
+  const [adding, setAdding] = useState(false);
   const remove = useAction(() => api.deleteProject(project as number));
   const removeAsset = useAction((assetId: number) => api.removeFromProject(project as number, assetId));
   if (!projects.data) return <div className="page loading" />;
@@ -275,17 +396,21 @@ export function ProjectPage({ project }: { project: Exclude<ProjectRef, 'all'> }
     <div className="page">
       <PageHeader
         crumb="Project"
-        title={renaming && current.id ? <RenameProject id={current.id} name={current.name} onDone={() => setRenaming(false)} /> : current.name}
+        title={current.name}
         actions={
           current.id !== null && (
             <>
-              {others.length > 0 && <AddExisting projectId={current.id} candidates={others} />}
+              {others.length > 0 && (
+                <button className="secondary" onClick={() => setAdding(true)}>
+                  Add assets
+                </button>
+              )}
               <Menu
                 items={[
                   ...(scanned.length > 0 ? [{ label: `Download SBOM${scanned.length < repos.length ? ` (${scanned.length} of ${repos.length} repositories scanned)` : ''}`, onSelect: () => (location.href = `/api/projects/${current.id}/sbom`) }] : []),
                   ...(scanned.some((a) => a.notAffected) ? [{ label: 'Download VEX', onSelect: () => (location.href = `/api/projects/${current.id}/vex`) }] : []),
                   { label: 'License rules…', onSelect: () => setLicensing(true) },
-                  { label: 'Rename', onSelect: () => setRenaming(true) },
+                  { label: 'Rename…', onSelect: () => setRenaming(true) },
                   {
                     label: 'Delete project',
                     danger: true,
@@ -299,47 +424,15 @@ export function ProjectPage({ project }: { project: Exclude<ProjectRef, 'all'> }
         }
       />
       {current.assets.length === 0 ? (
-        <div className="empty">No assets in this project yet. Add new ones with + Add, or existing ones above.</div>
+        <div className="empty">No assets in this project yet. {others.length > 0 ? 'Use Add assets for ones spar already has, or + Add for new ones.' : 'Add one with + Add.'}</div>
       ) : (
         <AssetRows assets={current.assets} onRemove={current.id === null ? undefined : (a) => removeAsset.mutate(a.id)} />
       )}
       {licensing && 'licenses' in current && <LicenseRulesDialog project={current} onClose={() => setLicensing(false)} />}
+      {renaming && current.id !== null && <RenameProjectDialog project={current} onClose={() => setRenaming(false)} />}
+      {adding && current.id !== null && <AddAssetsDialog project={current} onClose={() => setAdding(false)} />}
       <h2 className="subhead">Issues</h2>
       <ScopeIssues scope={project} empty="Nothing open in this project." />
     </div>
-  );
-}
-
-function RenameProject({ id, name, onDone }: { id: number; name: string; onDone: () => void }) {
-  const [value, setValue] = useState(name);
-  const rename = useAction(() => api.renameProject(id, value));
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    rename.mutate(undefined, { onSuccess: onDone });
-  };
-  return (
-    <form className="inline rename" onSubmit={submit}>
-      <input autoFocus value={value} onChange={(e) => setValue(e.target.value)} required maxLength={80} onKeyDown={(e) => e.key === 'Escape' && onDone()} />
-      <button className="primary small" disabled={rename.isPending}>
-        Save
-      </button>
-      {rename.error && <span className="notice bad">{rename.error.message}</span>}
-    </form>
-  );
-}
-
-function AddExisting({ projectId, candidates }: { projectId: number; candidates: AssetSummary[] }) {
-  const add = useAction((assetId: number) => api.addToProject(projectId, assetId));
-  return (
-    <select className="secondary-select" value="" disabled={add.isPending} onChange={(e) => add.mutate(Number(e.target.value))} aria-label="Add an existing asset">
-      <option value="" disabled>
-        Add existing asset…
-      </option>
-      {candidates.map((a) => (
-        <option key={a.id} value={a.id}>
-          {a.name}
-        </option>
-      ))}
-    </select>
   );
 }

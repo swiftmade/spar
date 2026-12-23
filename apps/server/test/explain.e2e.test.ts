@@ -84,6 +84,10 @@ describe('auto-ignored issues, explanations and package use', () => {
     expect(await titles('open')).toEqual(['CVE-2024-0001']);
     expect(await titles('auto')).toEqual(['CVE-2024-0002', 'CVE-2024-0003']);
     expect((await page('open')).autoIgnored).toEqual({ dev: 1, unlikely: 1 });
+    // The bar says the same on every tab, and in the project as on the asset.
+    const standing = { open: { medium: 1 }, autoIgnored: 2, ignored: 0, fixed: 0 };
+    for (const view of ['open', 'auto', 'fixed']) expect(await page(view)).toMatchObject({ standing });
+    expect((await agent.get('/api/projects/all/issues?status=ignored').expect(200)).body.standing).toEqual(standing);
     const projects = (await agent.get('/api/projects').expect(200)).body;
     expect(projects.total).toEqual({ medium: 1 });
     const overview = (await agent.get('/api/overview').expect(200)).body;

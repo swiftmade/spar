@@ -101,6 +101,11 @@ describe('hosts', () => {
     expect(page.asset).toMatchObject({ type: 'host', name: 'web-1', projects: [{ name: 'Shop' }] });
     expect(page.host).toEqual({ lastReportAt: null, agentVersion: null, facts: null, maintenance: null, timeZone: 'UTC' });
     expect(JSON.stringify(page)).not.toContain(key);
+
+    // A server can be shared, so another project does not take it away from the first.
+    const other = (await agent.post('/api/projects').send({ name: 'Blog', assetIds: [id] }).expect(201)).body;
+    expect((await agent.get(`/api/assets/${id}`)).body.asset.projects.map((p: { name: string }) => p.name).sort()).toEqual(['Blog', 'Shop']);
+    await agent.delete(`/api/projects/${other.id}`).send({}).expect(204);
   });
 
   it('refuses reports without the right key, or that do not fit the schema', async () => {

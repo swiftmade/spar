@@ -1,4 +1,5 @@
-import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { api, type IssueView, type ProjectRef, type ProjectsPage } from './api';
 
 /**
@@ -38,13 +39,14 @@ export const useProjects = (refetchInterval?: Interval<Awaited<ReturnType<typeof
 /** An asset can be in several projects; here each is once. */
 export const distinctAssets = (page: ProjectsPage) => [...new Map([...page.unassigned.assets, ...page.projects.flatMap((p) => p.assets)].map((a) => [a.id, a])).values()];
 
+/** While another view loads, the last one's data stays (`isPlaceholderData`): its counts hold for every view, its issues do not. */
 export const useProjectIssues = (project: ProjectRef, status: IssueView) =>
-  useQuery({ queryKey: keys.projectIssues(project, status), queryFn: () => api.projectIssues(project, status) });
+  useQuery({ queryKey: keys.projectIssues(project, status), queryFn: () => api.projectIssues(project, status), placeholderData: keepPreviousData });
 
 export const useOverview = () => useQuery({ queryKey: keys.overview, queryFn: api.overview });
 
 export const useAsset = (id: number, status: IssueView) =>
-  useQuery({ queryKey: keys.asset(id, status), queryFn: () => api.asset(id, status) });
+  useQuery({ queryKey: keys.asset(id, status), queryFn: () => api.asset(id, status), placeholderData: keepPreviousData });
 
 export const usePackages = (assetId: number) => useQuery({ queryKey: keys.packages(assetId), queryFn: () => api.packages(assetId) });
 
@@ -83,6 +85,26 @@ export function useAction<TArgs = void, TResult = unknown>(
       await Promise.all(groups[invalidate].map((queryKey) => client.invalidateQueries({ queryKey })));
     },
   });
+}
+
+/**
+ * While someone sets spar up, looks at GitHub right away rather than at spar's next poll: when they come back
+ * from merging a pull request and, with `often`, every 15 seconds.
+ */
+export function useSetupSync(on: boolean, often: boolean) {
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!on) return;
+    const look = () => {
+      if (document.visibilityState === 'visible') void api.sync().then(() => refreshSoon(client, keys.projects), () => undefined);
+    };
+    const timer = often ? setInterval(look, 15_000) : undefined;
+    document.addEventListener('visibilitychange', look);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', look);
+    };
+  }, [on, often, client]);
 }
 
 /** Server-side work (sync, retry, scans) finishes in the background: look again once it has had a moment. */

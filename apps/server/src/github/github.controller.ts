@@ -131,13 +131,14 @@ export class GitHubController {
   @Get('installed')
   installed(@Query('installation_id') id: string | undefined, @Res() res: Response) {
     if (this.github.hasApp()) this.sync.requestSync(Number(id));
-    return res.redirect('/');
+    return res.redirect('/?github_installed=1');
   }
 
+  /** Looks at GitHub now instead of at the next poll: merged setup PRs, then finished scans. */
   @Post('sync')
   @HttpCode(202)
   syncNow() {
-    this.sync.inBackground(this.sync.syncAll());
+    this.sync.inBackground(this.sync.syncAll().then(() => this.scans.collectAll()));
   }
 
   @Post('repositories/:id/setup')

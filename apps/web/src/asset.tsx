@@ -1,12 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { api, type AssetPage as Page, type HostFacts, type MaintenanceWindow } from './api';
-import { ago, healthOfPage } from './health';
+import { ago, healthOfSummary } from './health';
 import { AssetIssues } from './issues';
 import { PackagesTab } from './packages';
 import { PageHeader } from './pages';
 import { AssetIcon, ASSET_LABEL, Copy, Fact, Menu, Section, Status, Tabs } from './primitives';
-import { useAction, useAsset, useProjects } from './queries';
+import { distinctAssets, useAction, useAsset, useProjects } from './queries';
 import { freshKeys } from './shown-keys';
 
 type Tab = 'issues' | 'packages' | 'details' | 'setup';
@@ -17,14 +17,16 @@ type Tab = 'issues' | 'packages' | 'details' | 'setup';
  */
 export function AssetPage({ assetId, tab }: { assetId: number; tab: Tab | null }) {
   const query = useAsset(assetId, 'open');
+  const projects = useProjects();
   const scan = useScanNow(assetId, query.data);
   const removeDomain = useAction(() => api.removeDomain(assetId));
   const removeHost = useAction(() => api.removeHost(assetId));
   if (query.error) return <p className="notice bad">{query.error.message}</p>;
   const page = query.data;
-  if (!page) return <div className="page loading" />;
+  const summary = projects.data && distinctAssets(projects.data).find((a) => a.id === assetId);
+  if (!page || !summary) return <div className="page loading" />;
   const { asset } = page;
-  const health = healthOfPage(page);
+  const health = healthOfSummary(summary);
   const needsSetup = health.state === 'setup' || health.state === 'problem';
   const current: Tab = tab ?? (needsSetup ? 'setup' : 'issues');
   const go = (t: Tab) => (location.hash = `#/assets/${assetId}/${t}`);
@@ -91,6 +93,8 @@ export function AssetPage({ assetId, tab }: { assetId: number; tab: Tab | null }
           <div className="empty">
             spar is not watching this {ASSET_LABEL[asset.type].toLowerCase()} yet. <a href={`#/assets/${assetId}/setup`}>Finish setting it up</a>.
           </div>
+        ) : !summary.lastScanAt && page.issues.length === 0 ? (
+          <div className="empty">{health.state === 'off' ? `This repository is left out: ${health.detail}.` : 'spar hasn’t looked at this yet. Issues show up here after the first results.'}</div>
         ) : (
           <AssetIssues assetId={assetId} empty="Nothing open." />
         ))}
@@ -124,12 +128,13 @@ function useScanNow(assetId: number, page: Page | undefined) {
   };
 }
 
-/** The projects this asset is in: chips, and adding to another. */
+/** The projects this asset is in. A server can be in several; anything else moves from one to the next. */
 function Memberships({ page }: { page: Page }) {
   const projects = useProjects();
-  const add = useAction((projectId: number) => api.addToProject(projectId, page.asset.id));
+  const add = useAction((projectId: number) => api.addAssetsToProject(projectId, [page.asset.id]));
   const remove = useAction((projectId: number) => api.removeFromProject(projectId, page.asset.id));
   const memberOf = new Set(page.asset.projects.map((p) => p.id));
+  const action = page.asset.projects.length === 0 ? 'Add to a project' : page.host ? 'Add to another project' : 'Move to another project';
   const others = (projects.data?.projects ?? []).filter((p) => !memberOf.has(p.id));
   return (
     <span className="memberships">
@@ -142,9 +147,9 @@ function Memberships({ page }: { page: Page }) {
         </span>
       ))}
       {others.length > 0 && (
-        <select className="chip-select" value="" disabled={add.isPending} onChange={(e) => add.mutate(Number(e.target.value))} aria-label="Add to a project">
+        <select className="chip-select" value="" disabled={add.isPending} onChange={(e) => add.mutate(Number(e.target.value))} aria-label={action}>
           <option value="" disabled>
-            {page.asset.projects.length ? '+ project' : '+ Add to a project'}
+            {action}
           </option>
           {others.map((p) => (
             <option key={p.id} value={p.id}>
@@ -380,7 +385,7 @@ function DomainSetup({ assetId, domain }: { assetId: number; domain: NonNullable
       </button>
       {result && !result.verified && (
         <p className="notice warn">
-          {result.found.length ? `Found ${result.found.map((v) => `"${v}"`).join(', ')}, but not spar’s value.` : 'No TXT record there yet. DNS changes can take a few minutes.'}
+          {result.found.length ? `Found ${result.found.map((v) => `"${v}"`).join(', ')}, but not spar’s value.` : 'No TXT record there yet. Check that it is saved at your DNS provider; some take a few minutes to publish a change.'}
         </p>
       )}
       {verify.error && <p className="notice bad">{verify.error.message}</p>}

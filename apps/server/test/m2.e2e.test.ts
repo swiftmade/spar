@@ -7,7 +7,7 @@ import type { INestApplication } from '@nestjs/common';
 import Database from 'better-sqlite3';
 import { strToU8, zipSync } from 'fflate';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { createApp } from '../src/bootstrap.js';
 import { type Config, loadConfig } from '../src/config.js';
@@ -162,6 +162,19 @@ describe('M2: scans in CI, collected by spar', () => {
       expect(pr.files[WORKFLOW_PATH]).toContain('swiftmade/spar-action@v1');
       expect(gh.calls).toContain('PUT /repos/acme/old/contents/.github/workflows/spar.yml');
       expect(await repoStatus('old')).toMatchObject({ setupStatus: 'pr_open' });
+    });
+
+    it('says why the first scan has not arrived, once "sync" has looked', async () => {
+      for (const pr of gh.prs) gh.merge(pr);
+      const look = async () => {
+        await agent.post('/api/github/sync').send({}).expect(202);
+        await vi.waitFor(async () => expect((await findingsOf(202)).lastRun?.id).toBe(nextRun));
+        return assetSummary('old');
+      };
+      addRun('old', { conclusion: 'cancelled' });
+      expect(await look()).toMatchObject({ lastScanAt: null, failedRun: null, repository: { active: true, archived: false } });
+      addRun('old', { conclusion: 'failure' });
+      expect(await look()).toMatchObject({ lastScanAt: null, failedRun: { url: expect.stringContaining('/actions/runs/'), note: null } });
     });
 
     it('proposes an update again when spar’s workflow changes after it was merged', async () => {
@@ -613,6 +626,26 @@ describe('M2: scans in CI, collected by spar', () => {
       blog = (await agent.post('/api/projects').send({ name: 'Blog' }).expect(201)).body.id;
       await agent.post('/api/projects').send({ name: 'Shop' }).expect(409);
       await agent.post('/api/projects').send({ name: '  ' }).expect(400);
+    });
+
+    it('creates a project with assets in it, and adds several at once: all or none', async () => {
+      const [api, old] = [assetOf(201), assetOf(202)];
+      const inProject = async (id: number) => (await projectsPage()).projects.find((p: { id: number }) => p.id === id)?.assets.map((a: { id: number }) => a.id).sort();
+      await agent.post('/api/projects').send({ name: 'Broken', assetIds: [api, 99999] }).expect(404);
+      expect((await projectsPage()).projects.map((p: { name: string }) => p.name)).not.toContain('Broken');
+      const id = (await agent.post('/api/projects').send({ name: 'Picked', assetIds: [api] }).expect(201)).body.id;
+      expect(await inProject(id)).toEqual([api]);
+      await agent.post(`/api/projects/${id}/assets`).send({ assetIds: [old, 99999] }).expect(404);
+      expect(await inProject(id)).toEqual([api]);
+      await agent.post(`/api/projects/${id}/assets`).send({ assetIds: [api, old] }).expect(204);
+      expect(await inProject(id)).toEqual([api, old].sort());
+      // A repository is in one project: choosing it for another moves it.
+      const next = (await agent.post('/api/projects').send({ name: 'Next', assetIds: [old] }).expect(201)).body.id;
+      expect(await inProject(id)).toEqual([api]);
+      expect(await inProject(next)).toEqual([old]);
+      await agent.delete(`/api/projects/${next}`).send({}).expect(204);
+      await agent.post('/api/projects/99999/assets').send({ assetIds: [api] }).expect(404);
+      await agent.delete(`/api/projects/${id}`).send({}).expect(204);
     });
 
     it('moves an asset into a project, with its issues', async () => {

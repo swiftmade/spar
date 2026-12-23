@@ -50,7 +50,10 @@ export interface AssetSummary {
   notAffected: number;
   openIssues: SeverityCounts;
   lastScanAt: string | null;
-  repository: Pick<Repo, 'setupStatus' | 'setupPrUrl' | 'setupError' | 'active'> | null;
+  repository: (Pick<Repo, 'setupStatus' | 'setupPrUrl' | 'setupError' | 'active'> & { archived: boolean }) | null;
+  /** Never scanned, and the last try failed. */
+  /** note: null when the run ended without results. */
+  failedRun: { url: string; note: string | null } | null;
   domain: { verified: boolean; lastError: string | null } | null;
   host: { reporting: boolean; stale: boolean } | null;
 }
@@ -220,6 +223,15 @@ export interface AssetPage {
   intelError: string | null;
   issues: Issue[];
   autoIgnored: AutoIgnored;
+  standing: Standing;
+}
+
+/** Where every issue of a project or asset stands, each counted once: open ones by severity. */
+export interface Standing {
+  open: SeverityCounts;
+  ignored: number;
+  autoIgnored: number;
+  fixed: number;
 }
 
 export interface Explained {
@@ -396,11 +408,11 @@ export const api = {
   logout: () => call('POST', '/api/logout'),
 
   projects: () => call<ProjectsPage>('GET', '/api/projects'),
-  createProject: (name: string) => call<{ id: number; name: string }>('POST', '/api/projects', { name }),
+  createProject: (name: string, assetIds: number[] = []) => call<{ id: number; name: string }>('POST', '/api/projects', { name, assetIds }),
   renameProject: (id: number, name: string) => call('PATCH', `/api/projects/${id}`, { name }),
   setLicenses: (id: number, rules: LicenseRules) => call('PUT', `/api/projects/${id}/licenses`, rules),
   deleteProject: (id: number) => call('DELETE', `/api/projects/${id}`),
-  addToProject: (projectId: number, assetId: number) => call('PUT', `/api/projects/${projectId}/assets/${assetId}`),
+  addAssetsToProject: (projectId: number, assetIds: number[]) => call('POST', `/api/projects/${projectId}/assets`, { assetIds }),
   removeFromProject: (projectId: number, assetId: number) => call('DELETE', `/api/projects/${projectId}/assets/${assetId}`),
   openSource: () => call<OpenSourcePackage[]>('GET', '/api/open-source'),
   pentests: () => call<{ pentests: Array<Omit<Pentest, 'results'> & { counts: SeverityCounts }>; domains: Array<{ assetId: number; hostname: string }> }>('GET', '/api/pentests'),
@@ -411,7 +423,7 @@ export const api = {
   explain: (findingId: number) => call<Explained>('POST', `/api/findings/${findingId}/explain`, {}),
   usage: (assetId: number, name: string, version: string, file: string) => call<Usage | null>('GET', `/api/assets/${assetId}/usage?${new URLSearchParams({ package: name, version, file })}`),
   projectIssues: (project: ProjectRef, status: IssueView) =>
-    call<{ project: { id: number; name: string } | null; issues: Issue[]; fixes: Fix[]; autoIgnored: AutoIgnored }>('GET', `/api/projects/${project}/issues?status=${status}`),
+    call<{ project: { id: number; name: string } | null; issues: Issue[]; fixes: Fix[]; autoIgnored: AutoIgnored; standing: Standing }>('GET', `/api/projects/${project}/issues?status=${status}`),
   overview: () => call<Overview>('GET', '/api/overview'),
 
   asset: (id: number, status: IssueView) => call<AssetPage>('GET', `/api/assets/${id}?status=${status}`),

@@ -13,8 +13,8 @@ const KINDS: Array<{ kind: Kind; title: string; text: string }> = [
 ];
 
 /** The one way to add anything: pick what, give the one thing spar needs, then finish on its Setup tab. */
-export function AddDialog({ onClose, projectId }: { onClose: () => void; projectId?: number }) {
-  const [kind, setKind] = useState<Kind | null>(null);
+export function AddDialog({ onClose, projectId, initial = null }: { onClose: () => void; projectId?: number; initial?: Kind | null }) {
+  const [kind, setKind] = useState<Kind | null>(initial);
   const done = (id: number) => {
     onClose();
     location.hash = `#/assets/${id}/setup`;
@@ -49,7 +49,7 @@ export function AddDialog({ onClose, projectId }: { onClose: () => void; project
   );
 }
 
-function AddRepositories() {
+export function AddRepositories() {
   const github = useGitHub();
   if (!github.data) return <div className="loading" />;
   if (!github.data.app) return <GitHubConnect />;

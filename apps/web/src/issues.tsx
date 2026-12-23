@@ -1,5 +1,5 @@
 import { createContext, useCallback, type ReactNode, useContext, useEffect, useState } from 'react';
-import { api, type AssetType, type Finding, type AutoIgnored, type AutoReason, type Fix, type IssueView, type Issue, type ProjectRef, type Severity } from './api';
+import { api, type AssetType, type Finding, type AutoIgnored, type AutoReason, type Fix, type IssueView, type Issue, type ProjectRef, type Severity, type Standing } from './api';
 import { ref, targets, useDecisions, useLeaving } from './decisions';
 import { ago } from './health';
 import { IgnoreDialog, JUSTIFICATION_LABEL } from './ignore';
@@ -8,6 +8,7 @@ import { AssetIcon, CopyButton, inline, Prose, SEVERITIES, Sev } from './primiti
 import { AUTO_LABEL, AUTO_WHY, SidePanel, VulnerabilityDetail } from './panel';
 import { promptFor } from './prompt';
 import { useAsset, useProjectIssues } from './queries';
+import { useUrlSearch, useUrlState } from './url-state';
 
 const KIND: Record<Finding['kind'], string> = {
   dependency: 'Dependency',
@@ -124,15 +125,23 @@ const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day:
 
 export type Focus = 'urgent' | 'new' | null;
 
+const VIEWS = ['open', 'fixed', 'ignored', 'auto'] as const satisfies readonly IssueView[];
+
+function useStatus(initial: IssueView): [IssueView, (s: IssueView) => void] {
+  const [status, setStatus] = useUrlState('show', initial);
+  return [VIEWS.find((v) => v === status) ?? initial, setStatus];
+}
+
 /** The issues of a project, the unassigned assets, or everything: grouped by fix, or one by one. */
 export function ScopeIssues({ scope, empty, focus = null, initialView = 'open', openFix = null }: { scope: ProjectRef; empty: ReactNode; focus?: Focus; initialView?: IssueView; openFix?: string | null }) {
-  const [status, setStatus] = useState<IssueView>(initialView);
+  const [status, setStatus] = useStatus(initialView);
   const query = useProjectIssues(scope, status);
   return (
     <IssueQueue
-      issues={query.data?.issues ?? null}
+      issues={query.isPlaceholderData ? null : (query.data?.issues ?? null)}
       fixes={query.data?.fixes.map((f) => ({ ...f, projects: f.projects.filter((p) => p.id !== scope) })) ?? []} // on a project's page, name only the others it touches
       autoIgnored={query.data?.autoIgnored}
+      standing={query.data?.standing}
       error={query.error}
       status={status}
       onStatus={setStatus}
@@ -145,19 +154,21 @@ export function ScopeIssues({ scope, empty, focus = null, initialView = 'open', 
 
 /** One asset's issues. */
 export function AssetIssues({ assetId, empty }: { assetId: number; empty: ReactNode }) {
-  const [status, setStatus] = useState<IssueView>('open');
+  const [status, setStatus] = useStatus('open');
   const query = useAsset(assetId, status);
-  return <IssueQueue issues={query.data?.issues ?? null} autoIgnored={query.data?.autoIgnored} error={query.error} status={status} onStatus={setStatus} empty={empty} />;
+  return <IssueQueue issues={query.isPlaceholderData ? null : (query.data?.issues ?? null)} autoIgnored={query.data?.autoIgnored} standing={query.data?.standing} error={query.error} status={status} onStatus={setStatus} empty={empty} />;
 }
 
 /**
- * Issues, worst first (exploited in the wild, then severity), with a bar of how they spread by severity, which filters. Across
+ * Issues, worst first (exploited in the wild, then severity), under a bar of where everything in scope stands. The
+ * bar and the filters stay the same, and in the same place, on every tab. Across
  * assets they come grouped by fix; within one asset, one by one. Rows open in place.
  */
 function IssueQueue({
   issues,
   fixes,
   autoIgnored = {},
+  standing,
   error,
   status,
   onStatus,
@@ -170,6 +181,8 @@ function IssueQueue({
   fixes?: Fix[];
   /** How many spar put aside, by reason. */
   autoIgnored?: AutoIgnored;
+  /** Where everything in scope stands, whatever is filtered. */
+  standing?: Standing;
   error: Error | null;
   status: IssueView;
   onStatus: (s: IssueView) => void;
@@ -177,24 +190,28 @@ function IssueQueue({
   initialFocus?: Focus;
   openFix?: string | null;
 }) {
-  const [severities, setSeverities] = useState<Severity[]>([]);
-  const [type, setType] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
+  const [chosenSeverity, setSeverity] = useUrlState('severity');
+  const severity = SEVERITIES.find((s) => s === chosenSeverity) ?? null;
+  const [chosenType, setType] = useUrlState('type');
+  const [search, setSearch] = useUrlSearch();
   const [opened, setOpened] = useState<string | null>(null);
   const close = useCallback(() => setOpened(null), []);
-  const [focus, setFocus] = useState<Focus>(initialFocus);
-  const [byFix, setByFix] = useState(true);
+  const [focus, setFocus] = useUrlState('only', initialFocus ?? 'all');
+  const [list, setList] = useUrlState('list', 'fixes');
+  const byFix = list !== 'issues';
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   if (error) return <p className="notice bad">{error.message}</p>;
   const all = issues ?? [];
   const counts = Object.fromEntries(SEVERITIES.map((s) => [s, all.filter((i) => i.severity === s).length])) as Record<Severity, number>;
-  const types = TYPES.map(([id, label]) => [id, label, all.filter((i) => typeOf(i) === id).length] as const).filter(([, , n]) => n > 0);
+  // A chosen type stays chosen on a tab that has none of it, so what is filtered is always in sight.
+  const type = TYPES.find(([id]) => id === chosenType)?.[0] ?? null;
+  const types = TYPES.map(([id, label]) => [id, label, all.filter((i) => typeOf(i) === id).length] as const).filter(([id, , n]) => n > 0 || id === type);
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const aside = (Object.entries(autoIgnored) as Array<[AutoReason, number]>).sort((a, b) => b[1] - a[1]);
   const asideTotal = aside.reduce((sum, [, n]) => sum + n, 0);
   const active = status === 'open' ? focus : null;
   const shown = all.filter(
-    (i) => (severities.length === 0 || severities.includes(i.severity)) && (!type || typeOf(i) === type) && matches(i, words) && (active !== 'new' || i.isNew) && (active !== 'urgent' || isUrgent(i)),
+    (i) => (!severity || i.severity === severity) && (!type || typeOf(i) === type) && matches(i, words) && (active !== 'new' || i.isNew) && (active !== 'urgent' || isUrgent(i)),
   );
   // Only what is on screen: filtering something out must not leave it ticked out of sight.
   const choices = shown.filter(selectable);
@@ -209,7 +226,7 @@ function IssueQueue({
   };
   const urgent = all.filter(isUrgent).length;
   const fresh = all.filter((i) => i.isNew).length;
-  const toggle = (s: Severity) => setSeverities(severities.includes(s) ? severities.filter((x) => x !== s) : [...severities, s]);
+  const show = (s: IssueView) => (setTicked(new Set()), setOpened(null), onStatus(s));
   const grouped = !!fixes && byFix && status === 'open';
   // In the order the rows are in, for stepping through them from the panel.
   const inOrder = grouped ? fixes.flatMap((f) => f.issues).flatMap((r) => shown.find((i) => ref(i) === r) ?? []) : shown;
@@ -217,70 +234,66 @@ function IssueQueue({
   const current = all.find((i) => ref(i) === opened);
   const step = (by: 1 | -1) => (at >= 0 && inOrder[at + by] ? () => setOpened(ref(inOrder[at + by])) : null);
   const focusButton = (f: Exclude<Focus, null>, label: string) => (
-    <button className={active === f ? 'link on' : 'link'} aria-pressed={active === f} onClick={() => setFocus(active === f ? null : f)}>
+    <button className={active === f ? 'link on' : 'link'} aria-pressed={active === f} onClick={() => setFocus(active === f ? 'all' : f)}>
       {active === f ? `Only ${label} · show all` : label}
     </button>
   );
 
   return (
     <div className="queue">
+      {standing && (
+        <StandingBar
+          standing={standing}
+          severity={status === 'open' ? severity : null}
+          onSeverity={(s) => (show('open'), setSeverity(status === 'open' && s === severity ? '' : s))}
+          onStatus={(s) => (show(s), setSeverity(''))}
+        />
+      )}
       <div className="queue-bar">
         <div className="queue-modes">
           <div className="segmented" role="tablist" aria-label="Status">
-            {(['open', 'fixed', 'ignored', 'auto'] as const).map((s) => (
-              <button key={s} role="tab" aria-selected={s === status} className={s === status ? 'on' : ''} onClick={() => (setTicked(new Set()), setOpened(null), onStatus(s))}>
+            {VIEWS.map((s) => (
+              <button key={s} role="tab" aria-selected={s === status} className={s === status ? 'on' : ''} onClick={() => show(s)}>
                 {s === 'auto' ? 'Auto-ignored' : s[0].toUpperCase() + s.slice(1)}
                 {s === 'auto' && asideTotal > 0 && <span className="hint"> {asideTotal}</span>}
               </button>
             ))}
           </div>
           {fixes && status === 'open' && all.length > 0 && (
-            <button className="ghost small" onClick={() => setByFix(!byFix)}>
+            <button className="ghost small" onClick={() => setList(byFix ? 'issues' : 'fixes')}>
               {byFix ? 'Show one by one' : 'Group by fix'}
             </button>
           )}
         </div>
-        {all.length > 0 && (
-          <div className="filters" aria-label="Filter">
-            <div className="sev-bar">
-              {SEVERITIES.filter((s) => counts[s]).map((s) => (
-                <button
-                  key={s}
-                  className={`sev-fill-${s} ${severities.length && !severities.includes(s) ? 'off' : ''}`}
-                  style={{ flexGrow: counts[s] }}
-                  aria-pressed={severities.includes(s)}
-                  aria-label={`${counts[s]} ${s}`}
-                  title={`${counts[s]} ${s}`}
-                  onClick={() => toggle(s)}
-                />
-              ))}
-            </div>
-            {types.length > 1 && (
-              <select className="filter-select" value={type ?? ''} onChange={(e) => setType(e.target.value || null)} aria-label="Filter by type">
-                <option value="">All types</option>
-                {types.map(([id, label, n]) => (
-                  <option key={id} value={id}>
-                    {label} ({n})
-                  </option>
-                ))}
-              </select>
-            )}
-            <input className="issue-search" type="search" placeholder="Search" aria-label="Search issues" value={search} onChange={(e) => setSearch(e.target.value)} />
-          </div>
-        )}
+        <div className="filters" aria-label="Filter">
+          <select className="filter-select" value={severity ?? ''} onChange={(e) => setSeverity(e.target.value)} aria-label="Filter by severity">
+            <option value="">All severities</option>
+            {SEVERITIES.filter((s) => counts[s] || s === severity).map((s) => (
+              <option key={s} value={s}>
+                {s[0].toUpperCase() + s.slice(1)} ({counts[s]})
+              </option>
+            ))}
+          </select>
+          <select className="filter-select" value={type ?? ''} onChange={(e) => setType(e.target.value)} aria-label="Filter by type">
+            <option value="">All types</option>
+            {types.map(([id, label, n]) => (
+              <option key={id} value={id}>
+                {label} ({n})
+              </option>
+            ))}
+          </select>
+          <input className="issue-search" type="search" placeholder="Search" aria-label="Search issues" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
       </div>
-      {status === 'open' && (urgent > 0 || fresh > 0) && (
-        <p className="queue-news">
-          {urgent > 0 && focusButton('urgent', `${urgent} critical or exploited`)}
-          {urgent > 0 && fresh > 0 && ' · '}
-          {fresh > 0 && focusButton('new', `${fresh} new this week`)}
-        </p>
-      )}
-      {status === 'auto' && aside.length > 0 && (
-        <p className="queue-news">
-          spar put these aside: {aside.map(([reason, n]) => `${n} ${AUTO_LABEL[reason]}`).join(', ')}. They come back by themselves if that changes, or if attackers start using them.
-        </p>
-      )}
+      {/* Always there, so the list starts at the same height on every tab. */}
+      <p className="queue-news">
+        {status === 'open' && urgent > 0 && focusButton('urgent', `${urgent} critical or exploited`)}
+        {status === 'open' && urgent > 0 && fresh > 0 && ' · '}
+        {status === 'open' && fresh > 0 && focusButton('new', `${fresh} new this week`)}
+        {status === 'auto' && aside.length > 0 && `${aside.map(([reason, n]) => `${n} ${AUTO_LABEL[reason]}`).join(', ')}. They come back if that changes, or if attackers start using them.`}
+        {status === 'fixed' && all.length > 0 && 'Confirmed by a scan, or marked fixed by someone.'}
+        {status === 'ignored' && all.length > 0 && 'Ignored by someone, with a reason.'}
+      </p>
       <Opened.Provider value={{ opened, open: (i) => setOpened(ref(i) === opened ? null : ref(i)) }}>
       <Selection.Provider value={selection}>
       {issues === null ? (
@@ -300,6 +313,41 @@ function IssueQueue({
         </SidePanel>
       )}
       {picked.length > 0 && <BulkBar issues={picked} total={choices.length} status={status} onAll={() => selection.set(choices, true)} onClear={() => setTicked(new Set())} />}
+    </div>
+  );
+}
+
+const STANDING = [
+  ['ignored', 'ignored'],
+  ['auto', 'auto-ignored'],
+  ['fixed', 'fixed'],
+] as const;
+
+/** Every issue in scope as one bar: open by severity, then ignored, then fixed. Filters never change it; its legend leads to them. */
+function StandingBar({ standing, severity, onSeverity, onStatus }: { standing: Standing; severity: Severity | null; onSeverity: (s: Severity) => void; onStatus: (s: IssueView) => void }) {
+  const settled = { ignored: standing.ignored, auto: standing.autoIgnored, fixed: standing.fixed };
+  const parts = [
+    ...SEVERITIES.map((s) => ({ id: s as string, label: s as string, n: standing.open[s] ?? 0, on: s === severity, go: () => onSeverity(s) })),
+    ...STANDING.map(([id, label]) => ({ id: id as string, label: label as string, n: settled[id], on: false, go: () => onStatus(id) })),
+  ].filter((p) => p.n > 0);
+  if (parts.length === 0) return null;
+  return (
+    <div className="standing">
+      <div className="standing-bar" aria-hidden="true">
+        {parts.map((p) => (
+          <span key={p.id} className={`sev-fill-${p.id}`} style={{ flexGrow: p.n }} title={`${p.n} ${p.label}`} onClick={p.go} />
+        ))}
+      </div>
+      <ul>
+        {parts.map((p) => (
+          <li key={p.id}>
+            <button className={p.on ? 'on' : ''} aria-pressed={p.on} onClick={p.go}>
+              <i className={`sev-fill-${p.id}`} />
+              {p.n} {p.label}
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

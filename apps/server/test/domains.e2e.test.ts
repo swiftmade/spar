@@ -63,7 +63,7 @@ describe('domains', () => {
     );
     await app.init();
     domains = app.get(DomainsService);
-    domains.resolveTxt = async (name) => txt[name] ?? [];
+    domains.lookupTxt = async (name) => (txt[name] ?? []).map((chunks) => chunks.join(''));
     agent = request.agent(app.getHttpServer());
     await agent.post('/api/setup').send({ token: 'setup-token-for-tests', email: 'admin@acme.dev', password: 'long enough password' }).expect(201);
   });

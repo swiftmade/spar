@@ -1,8 +1,8 @@
-import { useState } from 'react';
 import { api, type Package } from './api';
 import { ago } from './health';
 import { Section } from './primitives';
 import { distinctAssets, useAction, usePackages, useProjects, useReleases } from './queries';
+import { useUrlSearch, useUrlState } from './url-state';
 
 const SHOWN = 200;
 const UNKNOWN = 'Unknown';
@@ -59,8 +59,8 @@ function Packages({ assetId }: { assetId: number }) {
   const query = usePackages(assetId);
   const projects = useProjects();
   const notAffected = projects.data ? (distinctAssets(projects.data).find((a) => a.id === assetId)?.notAffected ?? 0) : 0;
-  const [search, setSearch] = useState('');
-  const [license, setLicense] = useState<string | null>(null);
+  const [search, setSearch] = useUrlSearch();
+  const [chosenLicense, setLicense] = useUrlState('license');
   if (query.error) return <p className="notice bad">{query.error.message}</p>;
   if (!query.data) return <div className="rows loading" />;
   if (query.data.length === 0) return <div className="empty">No packages yet. They come with the first scan that finds a lockfile.</div>;
@@ -68,6 +68,7 @@ function Packages({ assetId }: { assetId: number }) {
   const counts = new Map<string, number>();
   for (const p of query.data) counts.set(licenseOf(p), (counts.get(licenseOf(p)) ?? 0) + 1);
   const byLicense = [...counts].sort(([, a], [, b]) => b - a);
+  const license = counts.has(chosenLicense) ? chosenLicense : null;
   const term = search.trim().toLowerCase();
   const matching = query.data.filter((p) => (!license || licenseOf(p) === license) && (!term || p.name.toLowerCase().includes(term)));
   // What needs a decision comes first; the server already sorted by name.
@@ -93,7 +94,7 @@ function Packages({ assetId }: { assetId: number }) {
     >
       <div className="package-filters">
         <input type="search" placeholder="Find a package" aria-label="Find a package" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <select className="filter-select" value={license ?? ''} onChange={(e) => setLicense(e.target.value || null)} aria-label="Filter by license">
+        <select className="filter-select" value={license ?? ''} onChange={(e) => setLicense(e.target.value)} aria-label="Filter by license">
           <option value="">All licenses</option>
           {byLicense.map(([l, count]) => (
             <option key={l} value={l}>

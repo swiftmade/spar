@@ -1,25 +1,27 @@
-import type { AssetPage, AssetSummary, AssetType } from './api';
+import type { AssetSummary, AssetType, SetupStatus } from './api';
 
 /**
  * Whether spar is watching an asset, said the same way everywhere: lists, headers, projects.
- * setup: something must happen before spar can watch it; watching: fresh; stale: it stopped hearing;
- * problem: it tried and failed.
+ * setup: someone must do something before spar can watch it; waiting: spar has not looked yet, and nobody needs
+ * to do anything; watching: fresh; stale: it stopped hearing; problem: it tried and failed; off: left out,
+ * because it is archived or someone closed its setup pull request.
  */
-export type HealthState = 'setup' | 'watching' | 'stale' | 'problem';
+export type HealthState = 'setup' | 'waiting' | 'watching' | 'stale' | 'problem' | 'off';
 
 export interface Health {
   state: HealthState;
-  /** A few words: "Watching", "Merge the setup PR", "No report for 3 days". */
+  /** A few words: "Watching", "Merge its pull request", "No report for 3 days". */
   label: string;
   /** When spar last looked, or what is wrong. */
   detail: string | null;
 }
 
-/** What health needs, from either a list row or an asset page. */
+/** What health needs. */
 interface Facts {
   type: AssetType;
   lastLookAt: string | null;
-  repository: { active: boolean; setupPrUrl: string | null; setupError: string | null } | null;
+  repository: { active: boolean; archived: boolean; setupStatus: SetupStatus; setupPrUrl: string | null; setupError: string | null } | null;
+  failedRun?: { note: string | null } | null;
   domain: { verified: boolean; lastError: string | null } | null;
   host: { reporting: boolean } | null;
 }
@@ -32,29 +34,23 @@ const LOOK: Record<AssetType, string> = { repository: 'scanned', domain: 'checke
 export function health(f: Facts, now = Date.now()): Health {
   const r = f.repository;
   if (r && !r.active) {
+    if (r.archived) return { state: 'off', label: 'Left out', detail: 'archived on GitHub' };
     if (r.setupError) return { state: 'problem', label: 'Setup needs attention', detail: r.setupError };
-    return { state: 'setup', label: r.setupPrUrl ? 'Merge the setup PR' : 'Opening the setup PR', detail: null };
+    if (r.setupStatus === 'pr_closed') return { state: 'off', label: 'Left out', detail: 'its pull request was closed' };
+    return r.setupPrUrl ? { state: 'setup', label: 'Merge its pull request', detail: null } : { state: 'waiting', label: 'Opening a pull request', detail: null };
   }
   if (f.domain && !f.domain.verified) return { state: 'setup', label: 'Verify the domain', detail: 'Add its TXT record' };
   if (f.host && !f.host.reporting) return { state: 'setup', label: 'Install the Server Agent', detail: null };
   if (f.domain?.lastError) return { state: 'problem', label: 'Last check failed', detail: f.domain.lastError };
-  if (!f.lastLookAt) return { state: 'watching', label: 'Watching', detail: `not ${LOOK[f.type]} yet` };
+  if (!f.lastLookAt && f.failedRun) return { state: 'problem', label: 'First scan failed', detail: f.failedRun.note ?? 'The run on GitHub ended without results.' };
+  if (!f.lastLookAt) return { state: 'waiting', label: r ? 'Waiting for its first scan' : 'Waiting for its first check', detail: null };
   const age = now - new Date(f.lastLookAt).getTime();
   if (age > STALE_AFTER[f.type]) return { state: 'stale', label: f.host ? 'Server Agent stopped reporting' : 'Stale', detail: `last ${LOOK[f.type]} ${ago(f.lastLookAt)}` };
   return { state: 'watching', label: 'Watching', detail: `${LOOK[f.type]} ${ago(f.lastLookAt)}` };
 }
 
 export const healthOfSummary = (a: AssetSummary) =>
-  health({ type: a.type, lastLookAt: a.lastScanAt, repository: a.repository, domain: a.domain, host: a.host });
-
-export const healthOfPage = (p: AssetPage) =>
-  health({
-    type: p.asset.type,
-    lastLookAt: p.lastRun?.completedAt ?? p.domain?.lastCheckedAt ?? p.host?.lastReportAt ?? null,
-    repository: p.repository,
-    domain: p.domain && { verified: !p.domain.record, lastError: p.domain.lastError },
-    host: p.host && { reporting: !!p.host.lastReportAt },
-  });
+  health({ type: a.type, lastLookAt: a.lastScanAt, repository: a.repository, failedRun: a.failedRun, domain: a.domain, host: a.host });
 
 export function ago(iso: string, now = Date.now()): string {
   const s = Math.max(0, (now - new Date(iso).getTime()) / 1000);

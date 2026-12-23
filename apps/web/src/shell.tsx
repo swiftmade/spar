@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { OpenSourcePage } from './open-source';
+import { NewProjectDialog } from './projects';
 import { PentestPage, PentestsPage } from './pentest';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { AddDialog } from './add';
@@ -10,13 +11,14 @@ import { Menu, ProjectIcon, total } from './primitives';
 import { useAction, useProjects } from './queries';
 import { Settings } from './Settings';
 import { currentTheme, setTheme, type Theme } from './theme';
+import { hashPath } from './url-state';
 
-/** The URL hash, kept in step with navigation. */
+/** The URL hash without the filters in it, kept in step with navigation. */
 export function useHash() {
-  const [hash, setHash] = useState(location.hash);
+  const [hash, setHash] = useState(hashPath);
   useEffect(() => {
     const onChange = () => {
-      setHash(location.hash);
+      setHash(hashPath());
       window.scrollTo({ top: 0 });
     };
     window.addEventListener('hashchange', onChange);
@@ -45,12 +47,13 @@ export function Routes() {
   return <HomePage />;
 }
 
-export function Logo({ size = 22 }: { size?: number }) {
-  // Two strokes meeting at an angle: a parry. Drawn, so it stays crisp at every size.
+export function Logo({ size = 26 }: { size?: number }) {
+  // A boxing glove. The same drawing is in public/favicon.svg.
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" className="logo-mark">
-      <path d="M4 19 L14 5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-      <path d="M10 19 L20 5" stroke="var(--mark)" strokeWidth="2.4" strokeLinecap="round" />
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="var(--signal)" stroke="var(--signal-ink)" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true" className="logo-mark">
+      <path d="M7.6 16.6C5 14.8 3 12.7 3 10.3 3 8.5 4.3 7.3 5.9 7.3c.9 0 1.7.4 2.2 1.1C8.1 4.5 10.5 2 14.2 2 18.5 2 21 4.9 21 8.9c0 2.9-1 5.4-2.4 7.7z" />
+      <path d="M8.1 8.4c.2 2.2 1.6 3.3 3.9 3.4" fill="none" />
+      <rect x="7" y="16.6" width="12.2" height="5.2" rx="1.5" />
     </svg>
   );
 }
@@ -141,29 +144,12 @@ const NavIcon = ({ d }: { d: string }) => (
 
 function NewProject() {
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState('');
-  const create = useAction(() => api.createProject(name));
-  if (!open) {
-    return (
+  return (
+    <>
       <button className="ghost small nav-add" aria-label="New project" title="New project" onClick={() => setOpen(true)}>
         +
       </button>
-    );
-  }
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    create.mutate(undefined, {
-      onSuccess: (p) => {
-        setOpen(false);
-        setName('');
-        location.hash = `#/projects/${p.id}`;
-      },
-    });
-  };
-  return (
-    <form className="nav-new" onSubmit={submit}>
-      <input autoFocus placeholder="Project name" value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} onKeyDown={(e) => e.key === 'Escape' && setOpen(false)} onBlur={() => !name && setOpen(false)} />
-      {create.error && <span className="notice bad">{create.error.message}</span>}
-    </form>
+      {open && <NewProjectDialog onClose={() => setOpen(false)} />}
+    </>
   );
 }

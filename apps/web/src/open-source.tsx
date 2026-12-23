@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { api, type OpenSourcePackage } from './api';
 import { PageHeader } from './pages';
 import { Section } from './primitives';
+import { useUrlSearch } from './url-state';
 
 /** Tools that do much of spar's work. They are not in the image: each is downloaded where it runs. */
 const TOOLS: Array<[name: string, does: string, license: string, url: string]> = [
@@ -14,7 +15,7 @@ const TOOLS: Array<[name: string, does: string, license: string, url: string]> =
 
 export function OpenSourcePage() {
   const query = useQuery({ queryKey: ['open-source'], queryFn: api.openSource, staleTime: Infinity, retry: false });
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useUrlSearch();
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const shown = query.data?.filter((p) => words.every((w) => `${p.name} ${p.license}`.toLowerCase().includes(w)));
   return (

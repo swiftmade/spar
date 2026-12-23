@@ -10,6 +10,7 @@ import { AlertsService } from '../alerts/alerts.service.js';
 import { FindingsStore } from '../scans/findings-store.js';
 import { SerialQueue } from '../serial-queue.js';
 import { parseScanOutput, type SiteIcon } from './scan-output.js';
+import { lookupTxt } from './txt-lookup.js';
 
 const MAX_OUTPUT_BYTES = 20 * 1024 * 1024;
 const CHECK_TIMEOUT_MS = 5 * 60 * 1000;
@@ -31,7 +32,7 @@ export class DomainsService implements OnApplicationBootstrap, OnApplicationShut
   private running: number | null = null;
   private timer?: NodeJS.Timeout;
   /** Replaced in tests. */
-  resolveTxt = (name: string) => this.resolver().resolveTxt(name);
+  lookupTxt = (name: string, wanted: string) => lookupTxt(name, wanted, this.resolver());
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -115,11 +116,9 @@ export class DomainsService implements OnApplicationBootstrap, OnApplicationShut
     return (await this.lookupRecord(domain)).includes(record.value) ? null : `The TXT record ${record.name} is gone, so spar did not start. Put it back and try again.`;
   }
 
-  private async lookupRecord(domain: { hostname: string; verificationToken: string }): Promise<string[]> {
-    return this.resolveTxt(verificationRecord(domain.hostname, domain.verificationToken).name).then(
-      (rows) => rows.map((chunks) => chunks.join('')),
-      () => [],
-    );
+  private lookupRecord(domain: { hostname: string; verificationToken: string }): Promise<string[]> {
+    const { name, value } = verificationRecord(domain.hostname, domain.verificationToken);
+    return this.lookupTxt(name, value);
   }
 
   private async runCheck(assetId: number): Promise<void> {

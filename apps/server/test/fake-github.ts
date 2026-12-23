@@ -48,6 +48,8 @@ interface FakePr {
 export class FakeGitHub {
   readonly keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
   readonly appId = 4242;
+  /** What the App is called now; renaming it on GitHub changes its address too. */
+  appSlug = 'spar-test';
   readonly webhookSecret = 'fake-webhook-secret';
   installations = [{ id: 1, account: { login: 'acme', type: 'Organization' }, repository_selection: 'selected', suspended_at: null as string | null }];
   repos: FakeRepo[] = [];
@@ -128,6 +130,10 @@ export class FakeGitHub {
     return new Promise((r) => this.server?.close(() => r()));
   }
 
+  private app() {
+    return { id: this.appId, slug: this.appSlug, name: this.appSlug, html_url: `https://github.com/apps/${this.appSlug}` };
+  }
+
   private verifyAppJwt(auth: string | undefined): boolean {
     const jwt = auth?.replace(/^Bearer /, '') ?? '';
     const [h, p, s] = jwt.split('.');
@@ -195,15 +201,16 @@ export class FakeGitHub {
     if (method === 'POST' && (m = path.match(/^\/app-manifests\/([^/]+)\/conversions$/))) {
       if (m[1] !== 'good-code') return notFound;
       return [201, {
-        id: this.appId, slug: 'spar-test', name: 'spar-test', html_url: 'https://github.com/apps/spar-test',
+        ...this.app(),
         owner: { login: 'acme' }, client_id: 'Iv1.client', client_secret: 'client-secret',
         webhook_secret: this.webhookSecret,
         pem: this.keys.privateKey.export({ type: 'pkcs1', format: 'pem' }).toString(),
       }];
     }
 
-    if (path.startsWith('/app/')) {
+    if (path === '/app' || path.startsWith('/app/')) {
       if (!this.verifyAppJwt(auth)) return [401, { message: 'Bad JWT' }];
+      if (method === 'GET' && path === '/app') return [200, this.app()];
       if (method === 'GET' && path === '/app/installations') return [200, this.installations];
       if ((m = path.match(/^\/app\/installations\/(\d+)$/))) {
         const inst = this.installations.find((i) => i.id === Number(m![1]));

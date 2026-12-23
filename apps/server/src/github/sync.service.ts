@@ -87,6 +87,8 @@ export class SyncService implements OnApplicationBootstrap, OnApplicationShutdow
   syncAll(): Promise<void> {
     return this.queue.coalesce('all', async () => {
       if (!this.github.hasApp()) return;
+      // Only the App's name and links depend on this, so a failure must not hold up the repositories.
+      await this.github.syncApp().catch((e) => this.log.warn(`Reading the GitHub App failed: ${(e as Error).message}`));
       const remote = await this.github.api.paginate<GhInstallation[], GhInstallation>(
         '/app/installations',
         this.github.appAuth(),

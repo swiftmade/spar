@@ -53,6 +53,7 @@ export interface AssetSummary {
 export interface ProjectSummary {
   id: number;
   name: string;
+  licenses: LicenseRules;
   openIssues: SeverityCounts;
   /** Has an open issue that is exploited in the wild. */
   exploited: boolean;
@@ -96,12 +97,20 @@ export interface Finding {
   status: FindingStatus;
   /** On an open finding: what was said about the package's previous version. */
   ignoredReason: string | null;
+  /** Ignored until then; on an open finding, that day has come. */
+  ignoredUntil: string | null;
+  /** Ignored with a rule that also covers later ones like it. */
+  ignoreRuleId: number | null;
+  /** The rule ignored it when it was found; on an open finding, until it was exploited in the wild. */
+  autoIgnored: boolean;
   /** Set when it was marked as not affecting us. */
   justification: Justification | null;
   firstSeenAt: string;
   fixedAt: string | null;
   /** Someone said it is fixed; the next scan confirms it or reopens it. */
   markedFixedAt: string | null;
+  /** How it was fixed, from whoever marked it so. */
+  fixedNote: string | null;
   /** Open again after having been fixed, or marked so. */
   reopenedAt: string | null;
   knownExploited: boolean;
@@ -126,6 +135,22 @@ export interface Issue {
   epss: number | null;
   upgradeTo: string | null;
   findings: Finding[];
+}
+
+/** How far ignoring reaches: what is there now, or later ones like it too, in the same file or the whole asset. */
+export type IgnoreScope = 'issue' | 'file' | 'asset';
+export interface Ignore {
+  reason: string;
+  scope: IgnoreScope;
+  /** Bring it back after so many days; for good without. */
+  days?: number;
+}
+
+/** Which licenses are a problem in a project (server: licenses/policy.ts). */
+export interface LicenseRules {
+  use: 'network' | 'distribution' | 'none';
+  allowed: string[];
+  denied: string[];
 }
 
 /** A GitHub release and whether spar kept its SBOM (server: db/schema.ts). */
@@ -290,6 +315,7 @@ export const api = {
   projects: () => call<ProjectsPage>('GET', '/api/projects'),
   createProject: (name: string) => call<{ id: number; name: string }>('POST', '/api/projects', { name }),
   renameProject: (id: number, name: string) => call('PATCH', `/api/projects/${id}`, { name }),
+  setLicenses: (id: number, rules: LicenseRules) => call('PUT', `/api/projects/${id}/licenses`, rules),
   deleteProject: (id: number) => call('DELETE', `/api/projects/${id}`),
   addToProject: (projectId: number, assetId: number) => call('PUT', `/api/projects/${projectId}/assets/${assetId}`),
   removeFromProject: (projectId: number, assetId: number) => call('DELETE', `/api/projects/${projectId}/assets/${assetId}`),
@@ -304,9 +330,9 @@ export const api = {
   releases: (assetId: number) => call<Release[]>('GET', `/api/assets/${assetId}/releases`),
   scanRelease: (assetId: number, id: number) => call('POST', `/api/assets/${assetId}/releases/${id}/scan`),
   /** One decision about many issues, on any assets. */
-  decide: (issues: Array<{ assetId: number; key: string }>, decision: { action: 'ignore'; reason: string } | { action: 'fixed' | 'reopen' }) => call<{ changed: number }>('POST', '/api/issues', { issues, ...decision }),
-  /** With a justification: it does not affect us. `findings` limits it to some of a package's CVEs. */
-  ignoreIssue: (assetId: number, key: string, body: { reason: string; justification?: Justification; findings?: number[] }) => call('POST', `/api/assets/${assetId}/issues/ignore`, { key, ...body }),
+  decide: (issues: Array<{ assetId: number; key: string }>, decision: ({ action: 'ignore' } & Ignore) | { action: 'fixed'; note?: string } | { action: 'reopen'; findings?: number[] }) => call<{ changed: number }>('POST', '/api/issues', { issues, ...decision }),
+  /** The vulnerabilities given do not affect us, and why: goes in the VEX. */
+  notAffected: (assetId: number, key: string, body: { reason: string; justification: Justification; findings: number[] }) => call('POST', `/api/assets/${assetId}/issues/ignore`, { key, ...body }),
 
   addDomain: (hostname: string, projectId?: number) => call<{ id: number }>('POST', '/api/domains', { hostname, projectId }),
   verifyDomain: (assetId: number) => call<{ verified: boolean; found: string[] }>('POST', `/api/domains/${assetId}/verify`),

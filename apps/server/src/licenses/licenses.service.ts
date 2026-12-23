@@ -1,12 +1,14 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, notInArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { osvEcosystem } from '../advisories/ecosystems.js';
 import { CONFIG, type Config } from '../config.js';
 import { DB, type Db } from '../db/db.module.js';
-import { packageLicenses } from '../db/schema.js';
+import { assetProjects, assetSources, findings, packageLicenses, packages, projects } from '../db/schema.js';
 import type { InventoryPackage, NormalizedFinding, ScanResults } from '../scans/results.js';
-import { copyleftOf, licenseText } from './spdx.js';
+import { FindingsStore } from '../scans/findings-store.js';
+import { DEFAULT_POLICY, type LicensePolicy, rankOf, verdictOf } from './policy.js';
+import { licenseText } from './spdx.js';
 
 export const LICENSES_TOOL = 'licenses';
 const BATCH = 1000;
@@ -41,13 +43,14 @@ export class LicensesService {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(CONFIG) private readonly config: Config,
+    private readonly store: FindingsStore,
   ) {}
 
   /**
-   * Adds licenses to the results' inventory, and findings for the copyleft ones. If deps.dev cannot be reached,
+   * Adds licenses to the results' inventory, and findings for those its projects do not accept. If deps.dev cannot be reached,
    * what the lockfiles and the cache say still counts, but licenses are not "completed", so nothing closes.
    */
-  async resolve(results: ScanResults): Promise<ScanResults> {
+  async resolve(results: ScanResults, assetId?: number): Promise<ScanResults> {
     if (!results.inventory) return results;
     const missing = new Map<string, Ref>();
     for (const p of results.inventory) {
@@ -64,9 +67,30 @@ export class LicensesService {
     return {
       ...results,
       inventory,
-      findings: [...results.findings, ...copyleftFindings(inventory)],
+      findings: [...results.findings, ...copyleftFindings(inventory, this.policiesOf(assetId))],
       ...(complete ? { completed: [...results.completed, LICENSES_TOOL] } : {}),
     };
+  }
+
+  /** After a project's license rules or its assets changed: judges the packages spar already knows, without a scan. */
+  reapply(assetIds: number[]): void {
+    for (const assetId of assetIds) {
+      const checked = this.db.select().from(assetSources).where(and(eq(assetSources.assetId, assetId), eq(assetSources.source, LICENSES_TOOL))).get();
+      if (!checked) continue;
+      const found = copyleftFindings(this.db.select().from(packages).where(eq(packages.assetId, assetId)).all(), this.policiesOf(assetId));
+      // No longer a problem because the rules changed. That is not a fix, so it does not count as one.
+      this.db
+        .delete(findings)
+        .where(and(eq(findings.assetId, assetId), eq(findings.kind, 'license'), eq(findings.status, 'open'), notInArray(findings.fingerprint, found.map((f) => f.fingerprint))))
+        .run();
+      this.store.apply(assetId, { completed: [LICENSES_TOOL], failed: [], findings: found }, new Date(), null, { rematch: true });
+    }
+  }
+
+  /** The rules of every project it is in, since all of them ship it; the default for one in none. */
+  private policiesOf(assetId: number | undefined): NamedPolicy[] {
+    const own = assetId === undefined ? [] : this.db.select({ project: projects }).from(assetProjects).innerJoin(projects, eq(projects.id, assetProjects.projectId)).where(eq(assetProjects.assetId, assetId)).orderBy(projects.name).all();
+    return own.length ? own.map(({ project: p }) => ({ project: p.name, use: p.licenseUse, allowed: p.licensesAllowed, denied: p.licensesDenied })) : [{ project: null, ...DEFAULT_POLICY }];
   }
 
   private async lookup(refs: Ref[]): Promise<{ found: Map<string, string[]>; complete: boolean }> {
@@ -137,24 +161,26 @@ function refOf(p: InventoryPackage): Ref | null {
 }
 
 /** One finding per copyleft package in a lockfile, whatever number of versions of it are in there. */
-export function copyleftFindings(inventory: InventoryPackage[]): NormalizedFinding[] {
+type NamedPolicy = LicensePolicy & { project: string | null };
+
+export function copyleftFindings(inventory: InventoryPackage[], policies: NamedPolicy[] = [{ project: null, ...DEFAULT_POLICY }]): NormalizedFinding[] {
   const out = new Map<string, NormalizedFinding>();
   for (const p of inventory) {
     if (!p.licenses?.length) continue;
     const ecosystem = osvEcosystem(p.type);
-    const copyleft = copyleftOf(p.licenses, ecosystem);
-    if (!copyleft) continue;
+    const { project, verdict } = policies.map((policy) => ({ project: policy.project, verdict: verdictOf(p.licenses!, ecosystem, policy) })).reduce((a, b) => (rankOf(b.verdict) > rankOf(a.verdict) ? b : a));
+    if (!verdict) continue;
     const license = licenseText(p.licenses, ecosystem);
-    const fingerprint = `license:${p.type}:${p.target}:${p.name}:${copyleft}`;
+    const fingerprint = `license:${p.type}:${p.target}:${p.name}:${verdict}`;
     if (out.has(fingerprint)) continue;
     out.set(fingerprint, {
       fingerprint,
       issueKey: `single:${fingerprint}`,
       kind: 'license',
       tool: LICENSES_TOOL,
-      ruleId: `license.${copyleft}`,
+      ruleId: `license.${verdict}`,
       title: `${p.name} is licensed ${license}`,
-      severity: copyleft === 'network' ? 'medium' : 'low',
+      severity: verdict === 'distribution' ? 'low' : 'medium',
       file: p.target,
       line: null,
       vulnerabilityId: null,
@@ -165,10 +191,12 @@ export function copyleftFindings(inventory: InventoryPackage[]): NormalizedFindi
         license,
         message: `${p.name} ${p.version} is ${p.direct ? 'a direct dependency' : 'in the lockfile'}, under ${license}.`,
         why:
-          copyleft === 'network'
+          verdict === 'denied'
+            ? `${project} doesn’t allow this license.`
+            : verdict === 'network'
             ? 'Licenses like this can require you to publish the source code of software that includes the package, even when people only use it over a network, as with a web app.'
             : 'Licenses like this can require you to publish your source code when you give software that includes the package to others: an app, a download, a device. Running it on your own servers does not count as that.',
-        fix: 'Ask whoever decides on licensing. If it is a problem, replace the package or buy a commercial license if its authors sell one. If it is fine, ignore this and write down why.',
+        fix: 'Ask whoever decides on licensing. If it is a problem, replace the package or buy a commercial license if its authors sell one. If it is fine, ignore this and write down why, or allow the license in the project’s license rules.',
       },
     });
   }

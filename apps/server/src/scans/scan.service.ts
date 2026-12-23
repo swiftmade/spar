@@ -173,7 +173,7 @@ export class ScanService implements OnApplicationBootstrap, OnApplicationShutdow
     if (release) return void record('ingested', await this.releases.keep(repo, release, run.head_sha, results));
 
     // Dependencies matched the same way on PRs and the default branch, so a PR review compares like with like.
-    results = await this.licenses.resolve(await this.osv.resolve(results));
+    results = await this.licenses.resolve(await this.osv.resolve(results), repo.assetId);
     if (pullRequest) {
       // A PR scan reviews the PR; only default-branch scans change the repository's findings.
       return void record('ingested', await this.reviews.review(repo, run, results, auth), results.findings.length);

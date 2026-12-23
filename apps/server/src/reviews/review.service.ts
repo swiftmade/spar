@@ -7,6 +7,7 @@ import { openPullRequests, orNull } from '../github/github-api.js';
 import { GitHubAppService } from '../github/github-app.service.js';
 import { LICENSES_TOOL } from '../licenses/licenses.service.js';
 import { countIssues, describeIssue, groupIssues, SEVERITY_RANK } from '../scans/grouping.js';
+import { ruleFinder } from '../scans/ignore-rules.js';
 import type { NormalizedFinding, ScanResults } from '../scans/results.js';
 
 /** The parts of a workflow run a review needs. `pull_requests` is empty for PRs from forks. */
@@ -51,8 +52,9 @@ export class ReviewService {
     const known = new Set(baseline.map((f) => f.fingerprint));
     // Until licenses were checked on the default branch, spar cannot tell which ones the PR brings.
     const licensesKnown = !!this.db.select().from(assetSources).where(and(eq(assetSources.assetId, repo.assetId), eq(assetSources.source, LICENSES_TOOL))).get();
+    const ruleFor = ruleFinder(this.db, repo.assetId);
     const added = results.findings
-      .filter((f) => !known.has(f.fingerprint) && (licensesKnown || f.kind !== 'license'))
+      .filter((f) => !known.has(f.fingerprint) && !ruleFor(f) && (licensesKnown || f.kind !== 'license'))
       .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || a.title.localeCompare(b.title));
     // "Fixed" needs a full scan: opengrep only reports what a PR introduces, so only trivy and gitleaks count.
     const reported = new Set(results.findings.map((f) => f.fingerprint));

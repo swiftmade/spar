@@ -72,9 +72,16 @@ export const assets = sqliteTable('assets', {
 });
 
 /** What a team cares about: a product or service, and the assets behind it. */
+/** How people get a project's software: over a network, as a copy (which covers the first too), or none of it matters. */
+export const LICENSE_USES = ['network', 'distribution', 'none'] as const;
+export type LicenseUse = (typeof LICENSE_USES)[number];
 export const projects = sqliteTable('projects', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   name: text('name').notNull().unique(),
+  /** Which license obligations matter to it, and licenses it decided on (licenses/policy.ts). */
+  licenseUse: text('license_use', { enum: LICENSE_USES }).notNull().default('distribution'),
+  licensesAllowed: text('licenses_allowed', { mode: 'json' }).$type<string[]>().notNull().default([]),
+  licensesDenied: text('licenses_denied', { mode: 'json' }).$type<string[]>().notNull().default([]),
   createdAt: createdAt(),
 });
 
@@ -258,6 +265,23 @@ export type FindingKind = (typeof FINDING_KINDS)[number];
 export type Severity = (typeof SEVERITIES)[number];
 export type FindingStatus = (typeof FINDING_STATUSES)[number];
 
+/** "Ignore this, and whatever is found later like it", on one asset. What `match` covers: scans/ignore-rules.ts. */
+export const ignoreRules = sqliteTable(
+  'ignore_rules',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    assetId: integer('asset_id')
+      .notNull()
+      .references(() => assets.id, { onDelete: 'cascade' }),
+    match: text('match').notNull(),
+    reason: text('reason').notNull(),
+    until: integer('until', { mode: 'timestamp' }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('ignore_rules_asset_match').on(t.assetId, t.match)],
+);
+export type IgnoreRule = typeof ignoreRules.$inferSelect;
+
 /** A problem found on an asset, deduplicated across runs (and scanners) by its fingerprint. */
 export const findings = sqliteTable(
   'findings',
@@ -293,6 +317,12 @@ export const findings = sqliteTable(
     /** Set: ignored because it does not affect us, which goes in the VEX. Null: any other reason to ignore it. */
     justification: text('justification', { enum: JUSTIFICATIONS }),
     ignoredAt: integer('ignored_at', { mode: 'timestamp' }),
+    /** Ignored until then. On an open finding: that day has come. */
+    ignoredUntil: integer('ignored_until', { mode: 'timestamp' }),
+    /** The rule it is ignored with, which also covers what is found later. */
+    ignoreRuleId: integer('ignore_rule_id').references(() => ignoreRules.id, { onDelete: 'set null' }),
+    /** Nobody looked at it: the rule ignored it when it was found. On an open finding: until it was exploited. */
+    autoIgnored: integer('auto_ignored', { mode: 'boolean' }).notNull().default(false),
     /** The CI run that found it, for repository scans; null for checks spar runs itself (domains). */
     firstSeenRunId: integer('first_seen_run_id'),
     lastSeenRunId: integer('last_seen_run_id'),
@@ -301,6 +331,8 @@ export const findings = sqliteTable(
     fixedAt: integer('fixed_at', { mode: 'timestamp' }),
     /** Someone said it is fixed. The next look at the asset either confirms it (and clears this) or reopens it. */
     markedFixedAt: integer('marked_fixed_at', { mode: 'timestamp' }),
+    /** What whoever marked it fixed said about how: a commit, a link. Kept once a scan agrees, and when it comes back. */
+    fixedNote: text('fixed_note'),
     /** Open again after having been fixed, or marked so (then markedFixedAt says when). */
     reopenedAt: integer('reopened_at', { mode: 'timestamp' }),
   },

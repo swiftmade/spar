@@ -1,7 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, gte, inArray, isNotNull, isNull, or, type SQL } from 'drizzle-orm';
 import { DB, type Db } from '../db/db.module.js';
-import { assetProjects, assets, assetSources, type Finding, findings, type FindingStatus, projects, type Severity, vulnerabilityIntel } from '../db/schema.js';
+import { assetProjects, assets, assetSources, type Finding, findings, type FindingStatus, ignoreRules, projects, type Severity, vulnerabilityIntel } from '../db/schema.js';
+import { ruleKey, type IgnoreScope } from './ignore-rules.js';
 import { countIssues, describeIssue, SEVERITY_RANK } from './grouping.js';
 import { IntelService } from './intel.service.js';
 
@@ -19,14 +20,10 @@ export const UNASSIGNED = 'unassigned';
 /** Every asset: the issue queue spar opens on. */
 export const ALL = 'all';
 
-export type Decision = { action: 'ignore'; reason: string } | { action: 'fixed' } | { action: 'reopen' };
+export type Decision = { action: 'ignore'; reason: string; scope: IgnoreScope; until: Date | null } | { action: 'fixed'; note?: string } | { action: 'reopen'; findings?: number[] };
 
-const UNDECIDED = { ignoredReason: null, justification: null, ignoredAt: null, fixedAt: null, markedFixedAt: null, reopenedAt: null };
-const OUTCOME = {
-  ignore: (at: Date, reason: string | null) => ({ ...UNDECIDED, status: 'ignored' as const, ignoredReason: reason, ignoredAt: at }),
-  fixed: (at: Date) => ({ ...UNDECIDED, status: 'fixed' as const, fixedAt: at, markedFixedAt: at }),
-  reopen: () => ({ ...UNDECIDED, status: 'open' as const }),
-};
+/** A finding nobody has decided anything about. Every decision starts from here, so nothing of an earlier one is left. */
+const UNDECIDED = { ignoredReason: null, justification: null, ignoredAt: null, ignoredUntil: null, ignoreRuleId: null, autoIgnored: false, fixedAt: null, markedFixedAt: null, fixedNote: null, reopenedAt: null };
 
 @Injectable()
 export class IssuesService {
@@ -181,10 +178,40 @@ export class IssuesService {
 
   /** One decision about many issues; how many it changed. All or nothing: one transaction. */
   decide(issues: Array<{ assetId: number; key: string }>, decision: Decision): number {
-    const set = OUTCOME[decision.action](new Date(), decision.action === 'ignore' ? decision.reason : null);
-    // Reopening undoes what a person decided, not what a scan saw.
-    const from = decision.action === 'reopen' ? or(eq(findings.status, 'ignored'), and(eq(findings.status, 'fixed'), isNotNull(findings.markedFixedAt))) : eq(findings.status, 'open');
-    return this.db.transaction((tx) => issues.filter((i) => tx.update(findings).set(set).where(and(eq(findings.assetId, i.assetId), eq(findings.issueKey, i.key), from)).run().changes > 0).length);
+    return this.db.transaction((tx) => {
+      const at = new Date();
+      // Reopening undoes what a person decided, not what a scan saw.
+      const from = decision.action === 'reopen' ? or(eq(findings.status, 'ignored'), and(eq(findings.status, 'fixed'), isNotNull(findings.markedFixedAt))) : eq(findings.status, 'open');
+      const only = decision.action === 'reopen' && decision.findings ? new Set(decision.findings) : null;
+      const targets = issues
+        .map((i) => ({ ...i, rows: tx.select().from(findings).where(and(eq(findings.assetId, i.assetId), eq(findings.issueKey, i.key), from)).all().filter((f) => !only || only.has(f.id)) }))
+        .filter((t) => t.rows.length > 0);
+      for (const { assetId, key, rows } of targets) {
+        const members = inArray(findings.id, rows.map((f) => f.id));
+        if (decision.action === 'fixed') {
+          tx.update(findings).set({ ...UNDECIDED, status: 'fixed', fixedAt: at, markedFixedAt: at, fixedNote: decision.note || null }).where(members).run();
+        } else if (decision.action === 'reopen') {
+          // Ignored with a rule: the rule goes, and everything it hid is back.
+          const rules = [...new Set(rows.map((f) => f.ignoreRuleId).filter((r) => r !== null))];
+          tx.update(findings).set({ ...UNDECIDED, status: 'open' }).where(or(members, and(inArray(findings.ignoreRuleId, rules), eq(findings.status, 'ignored')))).run();
+          tx.delete(ignoreRules).where(inArray(ignoreRules.id, rules)).run();
+        } else {
+          const { reason, until, scope } = decision;
+          const ignored = { ...UNDECIDED, status: 'ignored' as const, ignoredReason: reason, ignoredAt: at, ignoredUntil: until };
+          tx.update(findings).set(ignored).where(members).run();
+          for (const match of new Set(rows.map((f) => ruleKey(f, scope)).filter((m) => m !== null))) {
+            const rule = tx.insert(ignoreRules).values({ assetId, match, reason, until }).onConflictDoUpdate({ target: [ignoreRules.assetId, ignoreRules.match], set: { reason, until } }).returning().get();
+            const covered = tx.select().from(findings).where(and(eq(findings.assetId, assetId), eq(findings.kind, rows[0].kind), inArray(findings.status, ['open', 'ignored']))).all();
+            for (const f of covered) {
+              const mine = f.issueKey === key && rows.some((r) => r.id === f.id);
+              // What was ignored for a reason of its own keeps it; what an earlier version of this rule covered follows it.
+              if (ruleKey(f, scope) === match && (mine || f.status === 'open' || f.ignoreRuleId === rule.id)) tx.update(findings).set({ ...ignored, ignoreRuleId: rule.id }).where(eq(findings.id, f.id)).run();
+            }
+          }
+        }
+      }
+      return targets.length;
+    });
   }
 
   /** Ignores one issue on one asset: every finding in it, or only those given. Fixed findings stay fixed. */
@@ -192,7 +219,7 @@ export class IssuesService {
     return (
       this.db
         .update(findings)
-        .set(set)
+        .set({ ...UNDECIDED, ...set })
         .where(and(eq(findings.assetId, assetId), eq(findings.issueKey, key), eq(findings.status, from), only && inArray(findings.id, only)))
         .run().changes > 0
     );

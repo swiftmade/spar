@@ -1,4 +1,5 @@
 import { type FormEvent, type ReactNode, useState } from 'react';
+import { LicenseRulesDialog } from './licenses';
 import { GitHubConnect } from './add';
 import { api, type AssetSummary, type AssetType, type Overview, type ProjectRef, type ProjectsPage } from './api';
 import { healthOfSummary, type HealthState } from './health';
@@ -223,6 +224,7 @@ export function AssetsPage() {
 export function ProjectPage({ project }: { project: Exclude<ProjectRef, 'all'> }) {
   const projects = useProjects();
   const [renaming, setRenaming] = useState(false);
+  const [licensing, setLicensing] = useState(false);
   const remove = useAction(() => api.deleteProject(project as number));
   const removeAsset = useAction((assetId: number) => api.removeFromProject(project as number, assetId));
   if (!projects.data) return <div className="page loading" />;
@@ -245,6 +247,7 @@ export function ProjectPage({ project }: { project: Exclude<ProjectRef, 'all'> }
                 items={[
                   ...(scanned.length > 0 ? [{ label: `Download SBOM${scanned.length < repos.length ? ` (${scanned.length} of ${repos.length} repositories scanned)` : ''}`, onSelect: () => (location.href = `/api/projects/${current.id}/sbom`) }] : []),
                   ...(scanned.some((a) => a.notAffected) ? [{ label: 'Download VEX', onSelect: () => (location.href = `/api/projects/${current.id}/vex`) }] : []),
+                  { label: 'License rules…', onSelect: () => setLicensing(true) },
                   { label: 'Rename', onSelect: () => setRenaming(true) },
                   {
                     label: 'Delete project',
@@ -263,6 +266,7 @@ export function ProjectPage({ project }: { project: Exclude<ProjectRef, 'all'> }
       ) : (
         <AssetRows assets={current.assets} onRemove={current.id === null ? undefined : (a) => removeAsset.mutate(a.id)} />
       )}
+      {licensing && 'licenses' in current && <LicenseRulesDialog project={current} onClose={() => setLicensing(false)} />}
       <h2 className="subhead">Issues</h2>
       <ScopeIssues scope={project} empty="Nothing open in this project." />
     </div>

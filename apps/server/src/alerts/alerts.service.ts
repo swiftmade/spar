@@ -6,6 +6,7 @@ import { alerts, assetProjects, assets, findings, projects, vulnerabilityIntel }
 import type { Applied } from '../scans/findings-store.js';
 import { describeIssue } from '../scans/grouping.js';
 import { IntelService } from '../scans/intel.service.js';
+import { IgnoreRulesService } from '../scans/ignore-rules.js';
 import { SerialQueue } from '../serial-queue.js';
 import { SettingsService } from '../settings/settings.service.js';
 
@@ -32,6 +33,7 @@ export class AlertsService {
     @Inject(CONFIG) private readonly config: Config,
     private readonly intel: IntelService,
     private readonly settings: SettingsService,
+    private readonly ignores: IgnoreRulesService,
   ) {}
 
   /**
@@ -50,6 +52,7 @@ export class AlertsService {
 
   private async doEvaluate(assetId: number | undefined, baseline: string[], deliver: boolean): Promise<void> {
     const now = new Date();
+    this.ignores.sweep(now); // what a rule ignored may just have become exploited
     const notable = this.db
       .select({
         assetId: findings.assetId,

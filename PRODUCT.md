@@ -23,6 +23,9 @@ Self-hosted: one Docker container with SQLite. Repository scans run in the user'
 - Lists every package per repository with its license (lockfile, else deps.dev), flags AGPL- and GPL-like licenses as issues, and exports CycloneDX 1.6 SBOMs per repository or project. Server packages are not in it.
 - Keeps an SBOM per GitHub release, made by running its workflow on the release's tag. Pre-releases are left out, and tags from before the workflow was added cannot be scanned.
 - Vulnerabilities can be marked as not affecting a repository, with a reason, and exported as a CycloneDX 1.6 VEX.
+- Ignoring can reach further than one issue: later vulnerabilities in the same package, or a rule in a file or repository, for good or for a while. What gets exploited in the wild comes back anyway.
+- Each project says which licenses are a problem: how people get the software, plus its own allowed and not allowed licenses. A repository in several projects follows the strictest.
+- Every decision says what happened and can be undone. Marking fixed takes an optional note on how, shown again if a scan disagrees.
 - Issues can be ticked and ignored, marked fixed or reopened together. Marked fixed is checked by the next scan, which reopens what it still finds. Copies a prompt for the user's own AI coding agent.
 - Not built yet: fix pull requests written by Claude with the user's own key.
 - Money: free to self-host; enterprises will pay for extras (single sign-on, audit logs). Core Apache-2.0, license file still missing. The GitHub repository is still private.

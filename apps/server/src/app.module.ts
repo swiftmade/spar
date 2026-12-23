@@ -28,6 +28,7 @@ import { IssuesService } from './scans/issues.service.js';
 import { OverviewController } from './scans/overview.controller.js';
 import { ProjectsController } from './scans/projects.controller.js';
 import { IntelService } from './scans/intel.service.js';
+import { IgnoreRulesService } from './scans/ignore-rules.js';
 import { IssuesController } from './scans/issues.controller.js';
 import { ReleasesService } from './releases/releases.service.js';
 import { ScanService } from './scans/scan.service.js';
@@ -60,6 +61,7 @@ export class AppModule {
         GitHubAppService,
         SyncService,
         ScanService,
+        IgnoreRulesService,
         ReleasesService,
         IntelService,
         ReviewService,

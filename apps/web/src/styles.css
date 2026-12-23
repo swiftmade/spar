@@ -86,7 +86,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .icon-button { width: 30px; padding: 0; justify-content: center; color: var(--text-2); font-size: 18px; }
 .icon-button:hover { background: var(--hover); }
 
-input, select {
+input, select, textarea {
   font: inherit;
   height: 32px;
   padding: 0 10px;
@@ -96,7 +96,7 @@ input, select {
   border-radius: 7px;
   min-width: 0;
 }
-input:focus, select:focus, button:focus-visible { outline: 2px solid color-mix(in srgb, var(--mark) 60%, transparent); outline-offset: 1px; }
+input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid color-mix(in srgb, var(--mark) 60%, transparent); outline-offset: 1px; }
 .actions { display: flex; gap: 8px; }
 form.inline { display: flex; gap: 8px; align-items: center; }
 form.inline input { flex: 1; }
@@ -231,9 +231,6 @@ form.inline input { flex: 1; }
 .bulk { position: sticky; z-index: 5; bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-top: 14px; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--raise); box-shadow: 0 8px 28px light-dark(rgba(15, 23, 32, 0.16), rgba(0, 0, 0, 0.5)); font-size: 13px; }
 .bulk-count { display: flex; gap: 12px; }
 .bulk .actions { flex-wrap: wrap; }
-.bulk form { flex: 1; min-width: 260px; }
-.bulk input { height: 28px; font-size: 13px; }
-.bulk .notice { flex: 1 0 100%; margin: 0; }
 .issue-head:hover { background: var(--hover); }
 .issue-head .sev { margin-top: 2px; }
 .issue-main { display: grid; gap: 3px; min-width: 0; }
@@ -249,16 +246,10 @@ form.inline input { flex: 1; }
 .issue-detail p { max-width: 74ch; }
 .issue-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--line); }
 .issue-actions > .hint { margin-right: auto; }
-.issue-actions form { flex: 1 0 100%; flex-wrap: wrap; }
-.issue-actions form input { flex: 1 1 220px; }
-.issue-actions select { height: 28px; max-width: 100%; font-size: 13px; }
-.issue-actions input { height: 28px; font-size: 13px; }
 .ignored { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
 
 .vulns { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .vulns li { display: grid; grid-template-columns: 68px auto minmax(0, 1fr); gap: 4px 12px; align-items: baseline; font-size: 13px; }
-.vulns.pick li { grid-template-columns: 68px auto auto minmax(0, 1fr); }
-.vulns.pick li .hint { grid-column: 4; }
 .vulns li .hint { grid-column: 3; font-size: 12.5px; }
 .vulns a { font-family: var(--mono); font-size: 12.5px; }
 .vuln-title { color: var(--text-2); overflow-wrap: anywhere; }
@@ -327,7 +318,7 @@ form.inline input { flex: 1; }
 /* ---------- Dialog, menu ---------- */
 
 .scrim { position: fixed; inset: 0; z-index: 20; display: grid; place-items: start center; padding-top: 12vh; background: light-dark(rgba(20, 26, 33, 0.35), rgba(4, 6, 8, 0.6)); backdrop-filter: blur(3px); }
-.dialog { width: min(520px, calc(100vw - 32px)); padding: 18px 20px 20px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: 0 24px 60px var(--shadow); }
+.dialog { width: min(520px, calc(100vw - 32px)); padding: 18px 20px 20px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: 0 24px 60px var(--shadow); max-height: calc(88vh - 16px); overflow-y: auto; }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .dialog-head h2 { font: 600 16px/1.3 var(--ui); }
 .choices { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
@@ -336,6 +327,11 @@ form.inline input { flex: 1; }
 .choice .asset-icon { color: var(--text-2); margin-top: 1px; }
 .choice strong { display: block; font-weight: 600; margin-bottom: 2px; }
 .step { display: grid; gap: 12px; }
+.options { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; }
+.options legend { margin-bottom: 10px; padding: 0; }
+.options label { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.options input { flex: none; margin: 4px 0 0; accent-color: var(--text); }
+.options .hint { display: block; }
 .step .button { justify-self: start; }
 .step button.primary { justify-self: start; }
 .back { margin-top: 14px; }
@@ -416,3 +412,22 @@ form.inline input { flex: 1; }
 }
 
 .user .menu-items { top: auto; bottom: calc(100% + 6px); }
+
+/* Ignoring, marking fixed */
+.decision { display: grid; gap: 16px; }
+.decision textarea { width: 100%; height: auto; padding: 8px 10px; line-height: 1.45; resize: vertical; }
+.decision select { width: 100%; }
+.decision .field > span { color: var(--text); }
+.options.compact { gap: 8px; font-size: 13px; }
+.options.compact input { margin-top: 3px; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* What just happened, with a way back. Above the bar of ticked issues when there is one. */
+.toasts { position: fixed; z-index: 30; left: 0; right: 0; bottom: 20px; display: grid; justify-items: center; padding: 0 16px; pointer-events: none; }
+body:has(.bulk) .toasts { bottom: 84px; }
+.toast { display: flex; align-items: center; gap: 12px; max-width: 560px; padding: 10px 10px 10px 16px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raise); box-shadow: 0 12px 32px var(--shadow); font-size: 13.5px; pointer-events: auto; animation: toast-in 0.2s ease-out; }
+.toast.bad { border-color: var(--bad); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(10px); } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+@media (max-width: 640px) { body:has(.bulk) .toasts { bottom: 130px; } }
+.note { white-space: pre-line; overflow-wrap: anywhere; }

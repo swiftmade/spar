@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/bootstrap.js';
 import { loadConfig } from '../src/config.js';
 import { LicensesService } from '../src/licenses/licenses.service.js';
+import { IgnoreRulesService } from '../src/scans/ignore-rules.js';
 import { FindingsStore } from '../src/scans/findings-store.js';
 import { issueKeyFor } from '../src/scans/grouping.js';
 import type { InventoryPackage, NormalizedFinding, ScanResults } from '../src/scans/results.js';
@@ -246,6 +247,143 @@ describe('licenses and SBOMs', () => {
       await decide('fixed', [[one, 'b']]).expect(200, { changed: 1 });
       await decide('reopen', [[one, 'b']]).expect(200, { changed: 1 });
       expect(await list(one, 'open')).toEqual([{ title: 'b', marked: false, back: false }]);
+    });
+  });
+
+  describe('ignoring what comes later too', () => {
+    let id = 0;
+    const DAY = 24 * 3600_000;
+    const dep = (name: string, cve: string, version = '1.0.0'): NormalizedFinding => {
+      const f = { fingerprint: `dependency:npm:package-lock.json:${name}:${cve}`, kind: 'dependency' as const, file: 'package-lock.json', details: { ecosystem: 'npm', package: name, installedVersion: version } };
+      return { ...f, issueKey: issueKeyFor(f), tool: 'trivy', ruleId: cve, title: `${name} ${cve}`, severity: 'high', line: null, vulnerabilityId: cve };
+    };
+    const at = (kind: 'code' | 'secret', rule: string, file: string, n: number): NormalizedFinding => ({ fingerprint: `${kind}:${rule}:${file}:${n}`, issueKey: `single:${kind}:${rule}:${file}:${n}`, kind, tool: 'opengrep', ruleId: rule, title: `${rule} ${file} ${n}`, severity: 'high', file, line: n, vulnerabilityId: null, details: {} });
+    let clock = 0;
+    const look = (...found: NormalizedFinding[]) => app.get(FindingsStore).apply(id, { completed: ['trivy', 'opengrep'], failed: [], findings: found }, new Date(Date.now() + ++clock * 3600_000), null);
+    const titles = async (status = 'open') => ((await agent.get(`/api/assets/${id}?status=${status}`).expect(200)).body.issues as Array<{ findings: Array<{ title: string }> }>).flatMap((i) => i.findings.map((f) => f.title)).sort();
+    const decide = (action: string, f: NormalizedFinding, extra = {}) => agent.post('/api/issues').send({ action, issues: [{ assetId: id, key: f.issueKey }], ...extra });
+    const exploit = (cve: string) => db.prepare("insert or replace into vulnerability_intel (id, known_exploited, updated_at) values (?, 1, 1)").run(cve);
+
+    beforeAll(() => void (id = repository('acme/ignores')));
+
+    it('covers later vulnerabilities in a package, whatever its version, until one is exploited', async () => {
+      look(dep('left', 'CVE-A'), dep('other', 'CVE-B'));
+      await decide('ignore', dep('left', 'CVE-A'), { reason: 'Build only', scope: 'asset' }).expect(200, { changed: 1 });
+      const later = [dep('left', 'CVE-A', '2.0.0'), dep('left', 'CVE-C', '2.0.0'), dep('other', 'CVE-B'), dep('other', 'CVE-D')];
+      look(...later);
+      expect(await titles()).toEqual(['other CVE-B', 'other CVE-D']);
+
+      exploit('CVE-C'); // the rule ignored it unseen
+      exploit('CVE-A'); // a person looked at this one and ignored it
+      app.get(IgnoreRulesService).sweep();
+      expect(await titles()).toEqual(['left CVE-C', 'other CVE-B', 'other CVE-D']);
+      exploit('CVE-E');
+      look(...later, dep('left', 'CVE-E', '2.0.0'), dep('left', 'CVE-F', '2.0.0'));
+      expect(await titles()).toEqual(['left CVE-C', 'left CVE-E', 'other CVE-B', 'other CVE-D']);
+    });
+
+    it('stops when any of it is reopened, and brings it all back', async () => {
+      await decide('reopen', dep('left', 'CVE-A', '2.0.0')).expect(200, { changed: 1 });
+      expect(await titles('ignored')).toEqual([]);
+      expect(db.prepare('select count(*) n from ignore_rules').get()).toEqual({ n: 0 });
+    });
+
+    it('covers a rule in a file or the repository, but a secret only in its file', async () => {
+      look(at('code', 'eval', 'a.js', 1), at('code', 'eval', 'b.js', 1), at('secret', 'aws', 'test.env', 1));
+      await decide('ignore', at('code', 'eval', 'a.js', 1), { reason: 'Test code', scope: 'file' }).expect(200);
+      await decide('ignore', at('secret', 'aws', 'test.env', 1), { reason: 'Fake keys', scope: 'asset' }).expect(200);
+      look(at('code', 'eval', 'a.js', 9), at('code', 'eval', 'b.js', 1), at('secret', 'aws', 'test.env', 2), at('secret', 'aws', 'prod.env', 1));
+      expect(await titles()).toEqual(['aws prod.env 1', 'eval b.js 1']);
+      await decide('ignore', at('code', 'eval', 'b.js', 1), { reason: 'We know', scope: 'asset' }).expect(200);
+      look(at('code', 'eval', 'c.js', 1), at('secret', 'aws', 'prod.env', 1));
+      expect(await titles()).toEqual(['aws prod.env 1']);
+    });
+
+    it('brings back what was ignored for a while, with the reason, and drops the rule', async () => {
+      look(dep('slow', 'CVE-G'));
+      await decide('ignore', dep('slow', 'CVE-G'), { reason: 'After the launch', scope: 'asset', days: 30 }).expect(200);
+      app.get(IgnoreRulesService).sweep(new Date(Date.now() + 29 * DAY));
+      expect(await titles()).toEqual([]);
+      app.get(IgnoreRulesService).sweep(new Date(Date.now() + 31 * DAY));
+      const [issue] = (await agent.get(`/api/assets/${id}`).expect(200)).body.issues;
+      expect(issue.findings[0]).toMatchObject({ title: 'slow CVE-G', ignoredReason: 'After the launch', ignoredUntil: expect.any(String), ignoreRuleId: null });
+      look(dep('slow', 'CVE-G'), dep('slow', 'CVE-H'));
+      expect(await titles()).toEqual(['slow CVE-G', 'slow CVE-H']);
+      await decide('ignore', dep('slow', 'CVE-G'), { reason: 'After the launch', days: 0 }).expect(400);
+    });
+
+    it('undoes one decision without touching an earlier one on the same package', async () => {
+      look(dep('twice', 'CVE-J'));
+      await decide('ignore', dep('twice', 'CVE-J'), { reason: 'Decided before' }).expect(200);
+      look(dep('twice', 'CVE-J'), dep('twice', 'CVE-K'));
+      const open = (await agent.get(`/api/assets/${id}`).expect(200)).body.issues.find((i: { key: string }) => i.key === dep('twice', 'CVE-K').issueKey);
+      await decide('fixed', dep('twice', 'CVE-K')).expect(200, { changed: 1 });
+      await decide('reopen', dep('twice', 'CVE-K'), { findings: open.findings.map((f: { id: number }) => f.id) }).expect(200, { changed: 1 });
+      expect(await titles()).toContain('twice CVE-K');
+      expect(await titles('ignored')).toContain('twice CVE-J');
+    });
+
+    it('keeps the note on how it was fixed when a scan agrees, and when one does not', async () => {
+      const note = 'Bumped in https://github.com/acme/ignores/pull/7';
+      const [good, bad] = [dep('noted', 'CVE-L'), dep('noted2', 'CVE-M')];
+      const noteOf = async (status: string, title: string) => ((await agent.get(`/api/assets/${id}?status=${status}`).expect(200)).body.issues as Array<{ findings: Array<{ title: string; fixedNote: string | null }> }>).flatMap((i) => i.findings).find((f) => f.title === title)?.fixedNote;
+      look(good, bad);
+      await decide('fixed', good, { note }).expect(200);
+      await decide('fixed', bad, { note }).expect(200);
+      look(bad);
+      expect(await noteOf('fixed', 'noted CVE-L')).toBe(note);
+      expect(await noteOf('open', 'noted2 CVE-M')).toBe(note);
+      look(); // fixed for real later: the note described an attempt that did not work
+      expect(await noteOf('fixed', 'noted2 CVE-M')).toBeNull();
+    });
+  });
+
+  describe('license rules of a project', () => {
+    let [repo, app1, app2] = [0, 0, 0];
+    const rules = (p: number, use: string, allowed: string[] = [], denied: string[] = []) => agent.put(`/api/projects/${p}/licenses`).send({ use, allowed, denied });
+    const flagged = async (status = 'open') => ((await agent.get(`/api/assets/${repo}?status=${status}`).expect(200)).body.issues as Array<{ title: string }>).map((i) => i.title.split(' ')[0]).sort();
+
+    beforeAll(async () => {
+      repo = repository('acme/licensed');
+      db.prepare('delete from asset_projects where asset_id = ?').run(repo);
+      [app1, app2] = ['App one', 'App two'].map((n) => Number(db.prepare('insert into projects (name) values (?)').run(n).lastInsertRowid));
+      const p = (name: string, license: string) => pkg('npm', 'package-lock.json', name, '1.0.0', { licenses: [license] });
+      const results: ScanResults = { completed: ['trivy'], failed: [], findings: [], inventory: [p('agpl', 'AGPL-3.0-only'), p('gpl', 'GPL-3.0-or-later'), p('mit', 'MIT'), p('choice', '(MIT OR GPL-3.0-only)'), p('busl', 'BUSL-1.1'), p('text', 'GPLv3')] };
+      app.get(FindingsStore).apply(repo, await app.get(LicensesService).resolve(results, repo), new Date(), null);
+    });
+
+    it('decide what is a problem, right away, without counting as fixes', async () => {
+      expect(await flagged()).toEqual(['agpl', 'gpl', 'text']);
+      await agent.put(`/api/projects/${app1}/assets/${repo}`).send({}).expect(204);
+      await rules(app1, 'network', [], ['busl-1.1']).expect(204);
+      expect(await flagged()).toEqual(['agpl', 'busl']);
+      expect(await flagged('fixed')).toEqual([]);
+      await rules(app1, 'none').expect(204);
+      expect(await flagged()).toEqual([]);
+      await rules(app1, 'distribution', ['GPL']).expect(204);
+      expect(await flagged()).toEqual(['agpl']);
+      await rules(app1, 'none', [], ['MIT', 'GPL']).expect(204);
+      expect(await flagged()).toEqual(['choice', 'gpl', 'mit', 'text']);
+    });
+
+    it('add up to the strictest when a repository is in several projects', async () => {
+      await rules(app1, 'none').expect(204);
+      await rules(app2, 'network').expect(204);
+      await agent.put(`/api/projects/${app2}/assets/${repo}`).send({}).expect(204);
+      expect(await flagged()).toEqual(['agpl']);
+      await agent.delete(`/api/projects/${app2}/assets/${repo}`).send({}).expect(204);
+      expect(await flagged()).toEqual([]);
+      await agent.delete(`/api/projects/${app1}`).send({}).expect(204);
+      expect(await flagged()).toEqual(['agpl', 'gpl', 'text']); // in no project: the default
+    });
+
+    it('refuse names that are no license, which would silently match nothing', async () => {
+      expect((await rules(app2, 'none', ['GPL3']).expect(400)).body.message.join()).toContain('GPL3');
+      await rules(app2, 'none', ['MIT'], ['mit']).expect(400);
+      await rules(999, 'none').expect(404);
+      await rules(app2, 'none', ['gpl', 'mit']).expect(204);
+      const p = (await agent.get('/api/projects').expect(200)).body.projects.find((x: { id: number }) => x.id === app2);
+      expect(p.licenses).toEqual({ use: 'none', allowed: ['GPL', 'MIT'], denied: [] });
     });
   });
 });

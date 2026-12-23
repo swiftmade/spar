@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { AssetType, ProjectsPage, Severity, SeverityCounts } from './api';
 import type { Health } from './health';
@@ -111,7 +112,8 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [onClose]);
-  return (
+  // On the body: inside a sticky or moving parent it would not cover the page.
+  return createPortal(
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog" role="dialog" aria-modal="true" aria-label={title}>
         <header className="dialog-head">
@@ -122,7 +124,8 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
         </header>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

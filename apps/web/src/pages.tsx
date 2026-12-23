@@ -24,8 +24,8 @@ export function PageHeader({ title, sub, actions, crumb }: { title: ReactNode; s
 
 /**
  * Home answers one question: does anything need me, and can I trust that answer? Alerts carry the news; this
- * is where someone decides to act or close the tab. So: a verdict, the few fixes behind it, what spar cannot
- * see (only if there is something), and the week in four numbers. It is no longer with fifty assets than with four.
+ * is where someone decides to act or close the tab. So: the week in four numbers, a verdict, the few fixes behind
+ * it, and what spar cannot see (only if there is something). It is no longer with fifty assets than with four.
  */
 export function HomePage() {
   const projects = useProjects();
@@ -42,6 +42,20 @@ export function HomePage() {
 
   return (
     <div className="page home">
+      <ul className="stats">
+        <Stat href="#/issues" label="Open" n={open}>
+          <SeverityBar counts={severities} />
+        </Stat>
+        <Stat href="#/issues/new" label="New" n={week.new}>
+          this week
+        </Stat>
+        <Stat href="#/issues/fixed" label="Fixed" n={week.fixed}>
+          this week
+        </Stat>
+        <Stat href="#/issues/auto" label="Auto-ignored" n={aside.reduce((sum, [, n]) => sum + n, 0)}>
+          {aside.length ? `mostly ${AUTO_LABEL[aside[0][0]]}` : 'nothing put aside'}
+        </Stat>
+      </ul>
       <h1 className="verdict">
         {urgent.count === 1 ? '1 fix needs you.' : urgent.count > 1 ? `${urgent.count} fixes need you.` : blind.length > 0 ? 'Nothing needs you, as far as spar can see.' : 'Nothing needs you.'}
       </h1>
@@ -73,20 +87,6 @@ export function HomePage() {
         </p>
       )}
       <BlindSpots blind={blind} total={assets.length} alerts={alerts} />
-      <ul className="stats">
-        <Stat href="#/issues" label="Open" n={open}>
-          <SeverityBar counts={severities} />
-        </Stat>
-        <Stat href="#/issues/new" label="New" n={week.new}>
-          this week
-        </Stat>
-        <Stat href="#/issues/fixed" label="Fixed" n={week.fixed}>
-          this week
-        </Stat>
-        <Stat href="#/issues/auto" label="Auto-ignored" n={aside.reduce((sum, [, n]) => sum + n, 0)}>
-          {aside.length ? `mostly ${AUTO_LABEL[aside[0][0]]}` : 'nothing put aside'}
-        </Stat>
-      </ul>
     </div>
   );
 }

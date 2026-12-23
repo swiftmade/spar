@@ -16,15 +16,10 @@ It helps to include:
 
 Leave out real keys, tokens and other people's data. Test on a spar you run yourself, never on someone else's.
 
-We'll answer in the report, tell you whether we can confirm it, and publish an advisory together with the fix.
-We'll credit you there, unless you'd rather not be named.
+spar is in beta. Before you report, check that the problem is still there in the
+[newest version](https://spar.swiftmade.dev/docs#update).
 
-## Supported versions
-
-spar is in beta. Fixes go into the newest release only, so [update](https://spar.swiftmade.dev/docs#update)
-before you report.
-
-## What we most want to know about
+## What matters most
 
 - getting into spar without logging in
 - reading the GitHub App key, the Claude key or other stored secrets

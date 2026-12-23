@@ -1,0 +1,50 @@
+id: laravel.horizon
+category: Stack hardening
+default_severity: high
+states:
+  good:
+    severity: info
+    title: "Laravel Horizon is not publicly exposed"
+    subtitle: "/horizon returns 401/403/404, or Horizon isn't installed."
+  bad:
+    title: "Laravel Horizon is publicly exposed on {{.Host}}"
+    subtitle: "{{.URL}} renders the Horizon dashboard without authentication."
+    why: |
+      `{{.URL}}` returned the Horizon dashboard.
+
+      Exposes: job names + payloads (often PII — user IDs, emails);
+      queue throughput / failure rates (timing signals); worker
+      configuration (supervisors, queue connections, memory limits).
+      On many setups also a control surface — pause/resume queues,
+      retry failed jobs (replay actions), clear failures.
+    fix: |
+      Gate `/horizon` behind authentication.
+
+      In `app/Providers/HorizonServiceProvider.php`, define the
+      `viewHorizon` gate to check the user's role/email. In
+      `config/horizon.php`, set
+      `'middleware' => ['web', 'auth']`.
+    ai_prompt: |
+      Goal: gate `/horizon` behind authentication via the Horizon
+      service provider gate.
+
+      Evidence:
+        URL: {{.URL}}
+
+      Verify the finding first:
+        Find `app/Providers/HorizonServiceProvider.php` and
+        `config/horizon.php`. Find the project's existing
+        admin-detection pattern (a `is_admin` column, a role check,
+        an allow-list of emails — match what the project already
+        uses).
+
+      Fix:
+        In `HorizonServiceProvider::gate()`, implement the
+        `viewHorizon` gate using the project's existing admin
+        check. In `config/horizon.php`, set the middleware to
+        `['web', 'auth']` (plus the project's admin middleware if
+        it has one).
+
+      Verify the fix:
+        $ curl -sI {{.URL}} | head -1
+        Returns 302 (login redirect) or 403, not 200.

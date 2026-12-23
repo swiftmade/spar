@@ -1,0 +1,63 @@
+id: leak.npm-token
+category: Exposure
+default_severity: critical
+states:
+  bad:
+    title: "npm access token in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}} — with publish scope, this is the supply-chain attack starter pack."
+    why: |
+      npm token (`npm_…`) in:
+
+          {{.BundleURL}}
+
+      Depending on the token type (classic / granular access /
+      automation), an attacker can publish new versions of packages
+      your account owns (supply-chain compromise — every downstream
+      install gets the attacker's payload), read private packages,
+      transfer ownership, or modify package settings.
+
+      Matched value (redacted): `{{.Redacted}}`
+      Context: `{{.Context}}`
+    fix: |
+      1. Revoke at https://www.npmjs.com/settings/~/tokens before
+         this change ships.
+      2. Audit recent publishes for every package this token can
+         publish to. Any publish you didn't make is supply-chain
+         compromise — `npm unpublish <pkg>@<version>` within 72h,
+         then publish a clean patched version.
+      3. Audit CI / build servers for unauthorized config changes.
+      4. Identify how the token reached the bundle — typically a
+         misnamed env var (`VITE_NPM_TOKEN`, `NEXT_PUBLIC_NPM_TOKEN`),
+         an `.npmrc` accidentally bundled, or a CI script echoing
+         the token into the build output. Fix that path.
+    ai_prompt: |
+      Goal: stop the npm token from entering the client bundle.
+      npm tokens belong in CI secrets and developer `~/.npmrc`,
+      nowhere else.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Revoked the token at npmjs.com and yanked any unauthorized
+        publishes. Don't generate, invent, or place a token in code.
+
+      Verify the finding first:
+        Grep client-bundled files for `npm_`. Check `VITE_NPM_*`,
+        `NEXT_PUBLIC_NPM_*`, `PUBLIC_NPM_*`, `REACT_APP_NPM_*` env
+        vars and any `.npmrc` shipped or referenced by the bundler.
+        Check the build pipeline for steps that copy `.npmrc` or
+        echo `npm_*` into deploy artifacts. If you can't find the
+        source, stop and report.
+
+      Fix:
+        Remove the token reference from client-bundled files.
+        Exclude `.npmrc` from the bundler's input. Fix any CI step
+        that writes secrets into the build artifact — secrets stay
+        in CI env vars, never on disk in the deploy output.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E 'npm_[A-Za-z0-9]{36}'
+        Should return nothing. The build still installs deps via
+        CI-scoped credentials.

@@ -1,0 +1,136 @@
+id: transport.cookie-security
+category: Transport security
+default_severity: high
+states:
+  good:
+    severity: info
+    title: "Cookies on {{.Host}} carry the right security flags"
+    subtitle: "{{.CookieCount}} cookie(s) inspected ({{.SessionCount}} session-relevant); all flagged appropriately."
+    why: |
+      Session-relevant cookies (`*session*`, `*auth*`, `*token*`,
+      framework defaults like `PHPSESSID`, `JSESSIONID`) all have
+      `Secure`, `HttpOnly`, and a `SameSite` policy set.
+  warn:
+    severity: low
+    title: "Cookies on {{.Host}} are missing best-practice flags"
+    subtitle: "{{.IssueCount}} cookie(s) missing `Secure` / `SameSite`."
+    why: |
+      Attribute gaps below. None look session-critical, so risk is
+      lower — but every cookie benefits from these flags.
+
+      {{range .Issues}}      - `{{.Name}}` (session-relevant: {{.Session}})
+        - Missing `Secure`:   {{.MissingSecure}}
+        - Missing `HttpOnly`: {{.MissingHTTPOnly}}
+        - SameSite:           `{{if .SameSite}}{{.SameSite}}{{else}}(unset){{end}}`
+      {{end}}
+    fix: |
+      Add `Secure` and `SameSite` to every cookie at the framework
+      layer:
+      - Express: `res.cookie(name, value, { secure: true, sameSite: 'lax' })`.
+      - Django: `SESSION_COOKIE_SECURE`, `SESSION_COOKIE_SAMESITE`,
+        `CSRF_COOKIE_SECURE` in `settings.py`.
+      - Rails: `secure: true, same_site: :lax` on the session
+        store.
+      - Laravel: `config/session.php` → `'secure' => true,
+        'same_site' => 'lax'`.
+      - PHP raw: `setcookie($name, $value, ['secure' => true, 'samesite' => 'Lax', ...])`.
+      - Spring: `server.servlet.session.cookie.secure=true`,
+        `same-site=lax`.
+
+      Verify: every `Set-Cookie` line on
+      `curl -I https://{{.Host}}/` contains `; Secure;
+      SameSite=…`.
+    ai_prompt: |
+      Goal: set `Secure` and `SameSite` flags on every cookie.
+
+      Evidence:
+      {{range .Issues}}      - {{.Name}} session={{.Session}} Secure-missing={{.MissingSecure}} HttpOnly-missing={{.MissingHTTPOnly}} SameSite={{.SameSite}}
+      {{end}}
+
+      Verify the finding first:
+        Identify the framework. Find the cookie-setting site:
+        framework session config (`settings.py` / `config/session.php`
+        / `config/initializers/session_store.rb` /
+        `application.properties`), or explicit `Set-Cookie` calls in
+        handler code.
+
+      Fix:
+        Set `secure: true` and `sameSite: 'lax'` (or the framework's
+        equivalent) on every session cookie. For non-session
+        cookies, the same — they all benefit. Match
+        the project's existing env-detection pattern for `secure`
+        (often `secure: env === 'production'`).
+
+      Verify the fix:
+        $ curl -sI https://{{.Host}}/ | grep -i set-cookie
+        Every line contains `Secure` and `SameSite=`.
+  bad:
+    severity: high
+    title: "Session cookies on {{.Host}} are missing critical security flags"
+    subtitle: "{{.IssueCount}} cookie(s) including session credentials are missing `Secure` or `HttpOnly`."
+    why: |
+      Auth-relevant cookies are missing the flags that prevent
+      trivial theft:
+
+      {{range .Issues}}      - `{{.Name}}` (session-relevant: {{.Session}})
+        - Missing `Secure`:   {{.MissingSecure}}{{if .MissingSecure}} — leaks over plaintext on any `http://` sibling request{{end}}
+        - Missing `HttpOnly`: {{.MissingHTTPOnly}}{{if .MissingHTTPOnly}} — `document.cookie` exfiltrates on any XSS{{end}}
+        - SameSite:           `{{if .SameSite}}{{.SameSite}}{{else}}(unset){{end}}`{{if not .SameSite}} — attaches to cross-site requests without browser protection{{end}}
+      {{end}}
+
+      No `HttpOnly` on session = a single XSS becomes account
+      takeover. No `Secure` on HTTPS = the moment the victim hits
+      any `http://` URL under the cookie's domain, browser sends
+      the cookie in plaintext. No `SameSite` = older browsers and
+      `None` configs are open to CSRF.
+    fix: |
+      Set `Secure`, `HttpOnly`, and `SameSite` on every session
+      cookie at the framework layer. Examples:
+      - Express:
+        `res.cookie('session', token, { secure: true, httpOnly: true, sameSite: 'lax' })`.
+      - Django: `SESSION_COOKIE_SECURE = True`,
+        `SESSION_COOKIE_HTTPONLY = True`,
+        `SESSION_COOKIE_SAMESITE = "Lax"`,
+        `CSRF_COOKIE_SECURE = True`,
+        `CSRF_COOKIE_HTTPONLY = True`.
+      - Rails: `secure: Rails.env.production?, httponly: true,
+        same_site: :lax` on `session_store`.
+      - Laravel: `'secure' => true, 'http_only' => true, 'same_site'
+        => 'lax'` in `config/session.php`.
+      - Spring Boot: `server.servlet.session.cookie.secure=true`,
+        `http-only=true`, `same-site=lax`.
+
+      Existing cookies issued without these flags may already be
+      stolen. After deploy: rotate the session signing key
+      (invalidates existing sessions, forces re-login) or accept
+      that older cookies will rotate out at their existing expiry.
+    ai_prompt: |
+      Goal: set `Secure`, `HttpOnly`, and `SameSite` on every
+      session cookie at the framework's session config.
+
+      Evidence:
+      {{range .Issues}}      - {{.Name}} session={{.Session}} Secure-missing={{.MissingSecure}} HttpOnly-missing={{.MissingHTTPOnly}} SameSite={{.SameSite}}
+      {{end}}
+
+      Required (operator already did):
+        Will rotate the session signing key after deploy if they
+        choose to invalidate existing sessions. Don't change signing
+        keys in code.
+
+      Verify the finding first:
+        Identify the framework. Find the session config: Django
+        `settings.py`, Rails session_store initializer, Laravel
+        `config/session.php`, Spring `application.properties`,
+        Express middleware setup. Check whether the project
+        already uses an env-aware pattern for `secure` (often
+        `Rails.env.production?` or similar).
+
+      Fix:
+        Set `secure: true`, `httpOnly: true`, `sameSite: 'lax'`
+        (matching the framework's syntax) on every session cookie.
+        Match the project's env-detection pattern for `secure`.
+
+      Verify the fix:
+        $ curl -sI https://{{.Host}}/ | grep -i set-cookie
+        Every session-relevant `Set-Cookie` contains `Secure;
+        HttpOnly; SameSite=Lax`.

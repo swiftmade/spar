@@ -1,0 +1,74 @@
+id: headers.csp
+category: Security headers
+default_severity: low
+states:
+  good:
+    severity: info
+    title: "Content-Security-Policy header is set"
+    subtitle: "Browsers will enforce your CSP rules when rendering {{.Host}}."
+    why: |
+      A Content-Security-Policy tells the browser what sources of scripts,
+      styles, images, etc. are legitimate. Even if an attacker injects a
+      `<script>` tag into your page, the browser refuses to execute it
+      unless your CSP allows the source.
+
+      Header value: `{{.HeaderValue}}`
+
+      We don't currently audit the CSP for over-permissive directives like
+      `unsafe-inline` or `unsafe-eval` — that's a future check.
+  bad:
+    title: "No Content-Security-Policy header on {{.Host}}"
+    subtitle: "Defense-in-depth layer against XSS is missing. Most sites don't have one — adding it is high-effort, modest-benefit."
+    why: |
+      Content-Security-Policy is a response header that tells browsers what
+      kinds of resources your site is allowed to load — and from where.
+      With a CSP in place, even if an attacker injects a `<script>` tag,
+      the browser refuses to execute it.
+
+      We flag this as **low** severity, not high, because:
+
+      - Most public-internet sites don't have a CSP. Missing is the
+        default, not a misconfiguration.
+      - Adding it is genuinely hard. A half-implemented policy is worse
+        than no policy — it breaks features without buying the benefit.
+      - CSP only helps against XSS; with good input sanitization, the
+        marginal benefit is small.
+
+      Worth doing if you ship user-generated content, run a SaaS
+      dashboard, or want real defense-in-depth.
+    fix: |
+      `{{.Host}}` has no Content-Security-Policy (low severity — many sites
+      skip this). If you want defense-in-depth, copy the agent prompt below
+      into Cursor or Claude Code. It starts with Report-Only mode so you can
+      iterate without breaking the site.
+    ai_prompt: |
+      ## Observed stack
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}Find where this project sets response headers{{end}}
+
+      ## Goal
+      Add `Content-Security-Policy-Report-Only` (not enforcing yet) so the
+      operator can iterate without breaking the site.
+
+      ## Evidence
+      https://{{.Host}}/ returns no Content-Security-Policy header.
+
+      ## 1. Autonomous (do first)
+      - Confirm no CSP on live response or repo config (CDN may strip headers).
+      - Inventory script/style/font/connect origins from templates and code.
+      - Draft Report-Only directives (`default-src`, `script-src`, etc.).
+      - Avoid `unsafe-inline` / `unsafe-eval` unless code requires them — list
+        locations for the operator if so.
+      - Add header in stack layer:
+      {{if .HasVercel}}  - `vercel.json` / Next `headers()`{{end}}
+      {{if .HasNetlify}}  - `_headers`{{end}}
+      {{if .HasCloudflare}}  - Worker / Transform Rule{{end}}
+      - Ask operator for a `report-uri` / `report-to` endpoint if not in repo;
+        do not invent URLs.
+
+      ## 2. Manual (human only)
+      Set up a CSP report collector if none exists (e.g. report-uri.com or an
+      app route the operator approves).
+
+      ## 3. Verify
+        curl -sI https://{{.Host}}/ | grep -i content-security-policy-report-only
+      Load the site in DevTools — legitimate resources should not violate.

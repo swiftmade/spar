@@ -1,0 +1,62 @@
+id: transport.cert-trust
+category: Transport security
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "TLS certificate chain validates against trusted roots"
+    subtitle: "Cert for {{.Host}} chains to a trusted root and matches the hostname."
+    why: |
+      `x509.Verify` against the system root pool with hostname `{{.Host}}`
+      passes end-to-end: the leaf is issued by a chain that ends at a
+      public trusted root, covers `{{.Host}}` in its SANs, and is within
+      its validity window.
+  bad:
+    severity: critical
+    title: "TLS certificate on {{.Host}} doesn't validate ({{.Issue}})"
+    subtitle: "Browsers show a full-page warning. Most users won't click through."
+    why: |
+      Cert served by `{{.Host}}` fails browser-style validation.
+
+      Classified issue: **{{.Issue}}**.
+      Error: `{{.TrustError}}`.
+      Subject: `{{.Subject}}`
+      Issuer:  `{{.Issuer}}`
+      SANs:    `{{.DNSNames}}`
+
+      What the issue means:
+
+      - **`hostname-mismatch`** — cert is valid but doesn't cover
+        `{{.Host}}`. Common: apex vs www mismatch, or a wildcard
+        `*.example.com` used at a deeper subdomain where it doesn't apply.
+      - **`self-signed`** — signed by itself or a local CA (mkcert,
+        etc.). Fine in dev, never appropriate in production.
+      - **`unknown-authority`** — chain doesn't reach a trusted root.
+        Usually an intermediate cert that isn't being served alongside
+        the leaf.
+      - **`other`** — see `TrustError`. Includes path-length /
+        signing-usage / name-constraint failures.
+
+      Every case produces "Your connection is not private."
+    fix: |
+      Replace the cert with one that validates for `{{.Host}}`. By issue:
+
+      - **`hostname-mismatch`**: re-issue with all required hostnames in
+        the SAN list. certbot accepts multiple `-d` flags; CDN dashboards
+        let you add covered hostnames to the cert.
+      - **`self-signed`**: switch to a real CA. Cheapest is Let's Encrypt
+        (`certbot certonly --webroot -d {{.Host}}` for HTTP-01, or the
+        DNS-01 plugin for wildcards / non-port-80 origins). Or point DNS
+        at a managed CDN — cert issuance is automatic. Then enable
+        renewal (`systemctl enable --now certbot.timer`).
+      - **`unknown-authority`**: usually an intermediate isn't being
+        served. Verify with
+        `openssl s_client -showcerts -servername {{.Host}} -connect {{.Host}}:443 < /dev/null`.
+        If only the leaf is in the chain, point your server at certbot's
+        `fullchain.pem` (not `cert.pem`).
+      - **`other`**: read the `TrustError` above and address the
+        specific failure.
+
+      Verify with
+      `openssl s_client -connect {{.Host}}:443 -servername {{.Host}} < /dev/null 2>&1 | grep 'verify return'`
+      — should show `verify return: 1`.

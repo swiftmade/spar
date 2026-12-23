@@ -1,0 +1,75 @@
+id: exposure.backup-files
+category: Exposure
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "No backup files publicly accessible on {{.Host}}"
+    subtitle: "{{.Candidates}} common backup paths probed; none returned a real archive."
+    why: |
+      `site.zip`, `db.sql`-style backups dropped on the doc root are
+      common during migrations and "just in case" snapshots. None
+      reachable on yours.
+  bad:
+    severity: critical
+    title: "Backup file(s) publicly downloadable on {{.Host}}"
+    subtitle: "Found at `{{.URL}}`. Routinely contain entire source + DB dump with credentials."
+    why: |
+      Backup-style content at the doc root:
+
+      {{range .Hits}}      - `{{.URL}}` → {{.Kind}}, status {{.Status}}, {{.Size}} bytes
+      {{end}}
+
+      Real-world contents of files like these: full SQL dumps
+      (users + bcrypt hashes, sessions, tokens, everything stored);
+      `site.zip` / `www.zip` (every server file including
+      `wp-config.php`, `.env`, `config/database.yml`,
+      `application.properties`, and sometimes private keys); SQLite
+      databases (whole app state, openable immediately).
+
+      Treat as full compromise.
+    fix: |
+      1. **Treat backup contents as fully public.** For each, assume
+         downloaded; rotate every credential it could contain (DB
+         password, every `*_KEY`/`*_SECRET` env var, OAuth client
+         secrets, SaaS API keys). If user data, follow your
+         jurisdiction's breach notification process.
+      2. Delete the files via SSH/SFTP and move them off the host
+         entirely (not a "secured" subdirectory).
+      3. Block backup-shaped paths at the web layer:
+         nginx — `location ~* \.(sql|sqlite|zip|tar|tgz|tar\.gz|bak|old)$ { deny all; return 404; }`.
+      4. Fix the workflow that produced the backup: SCP to a
+         destination outside the doc root; disable admin plugins'
+         on-server-backup features in favor of host snapshots; fix
+         CI scripts that write artifacts into a public directory.
+    ai_prompt: |
+      Goal: add web-server blocks for backup-shaped paths and fix the
+      pipeline that produced the file.
+
+      Evidence:
+      {{range .Hits}}      - {{.URL}} ({{.Kind}}, {{.Size}} bytes)
+      {{end}}
+
+      Required (operator already did):
+        Deleted the file from the server and rotated every credential
+        it could have contained. Followed breach-notification
+        process if user data was inside. Don't generate or invent
+        credentials in code.
+
+      Verify the finding first:
+        Inspect the deploy pipeline / build scripts / plugin configs
+        in the repo for anything that writes backups to a public
+        directory. Look at the web-server config for existing
+        extension blocks. If you can't find how the backup got
+        published, stop and report.
+
+      Fix:
+        Add a backup-extension deny rule to the web-server config
+        (nginx/Apache/Caddy). Update the pipeline/script that
+        produced the backup to write outside the doc root. If the
+        cause is a CMS plugin, disable its on-server-backup feature
+        and document host-snapshot use as the replacement.
+
+      Verify the fix:
+        $ curl -I {{.URL}}
+        Should return 404. Other candidate paths return 404 too.

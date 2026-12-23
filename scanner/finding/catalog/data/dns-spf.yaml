@@ -1,0 +1,82 @@
+id: dns.spf
+category: DNS
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "SPF is configured for {{.Host}}"
+    subtitle: "Receiving mail servers can verify that mail claiming to be from your domain came from authorized servers."
+    why: |
+      Found an SPF record on `{{.Host}}`:
+
+          {{.Record}}
+
+      Combined with DMARC, receivers can reject obvious spoofed mail
+      before it reaches an inbox.
+  warn:
+    title: "SPF on {{.Host}} is permissive ({{.Reason}})"
+    subtitle: "Receivers won't reject spoofed mail when the policy ends in `?all` or `~all` with no enforcement."
+    why: |
+      SPF record:
+
+          {{.Record}}
+
+      Ending in `{{.Reason}}` tells receivers "I don't know if this is
+      legitimate — your call." Many deliver it anyway. Effective SPF
+      ends in `-all` (reject) or `~all` (soft-fail to spam).
+    fix: |
+      1. At your DNS provider, edit the SPF TXT record on `{{.Host}}`.
+      2. Replace the trailing `{{.Reason}}` with `-all` (reject) — or
+         `~all` (soft-fail) as a transitional step.
+      3. Before flipping to `-all`, list every service that sends mail
+         on your behalf (transactional provider, CRM, helpdesk) and
+         confirm each is included via `include:`.
+      4. Verify at https://mxtoolbox.com/SuperTool.aspx?action=spf%3a{{.Host}}.
+  info:
+    severity: info
+    title: "No SPF on {{.Host}} (no MX records — domain doesn't handle mail)"
+    subtitle: "{{.Reason}}. Less urgent without mail; a strict `-all` still prevents spoofing-as-this-domain."
+    why: |
+      No SPF record and no MX records — the domain doesn't accept mail.
+      The risk model is narrower:
+
+      - You won't lose legitimate mail (none is supposed to arrive).
+      - But spoofing-as-this-domain is still possible. Without SPF,
+        receivers have no policy to consult.
+
+      If the parent organizational domain has DMARC with
+      `sp=reject`/`sp=quarantine`, this subdomain inherits that
+      protection at major receivers and the finding is purely
+      informational.
+    fix: |
+      Optional. To explicitly close the domain to mail, publish the
+      "null MX + strict SPF + reject DMARC" trio at your DNS provider:
+
+          {{.Host}}.        IN MX  0 .
+          {{.Host}}.        IN TXT "v=spf1 -all"
+          _dmarc.{{.Host}}. IN TXT "v=DMARC1; p=reject; rua=mailto:dmarc@<your-address>"
+
+      Or skip if the parent domain's DMARC already covers subdomains.
+  bad:
+    title: "No SPF on {{.Host}} — anyone can send mail pretending to be you"
+    subtitle: "Receivers have no way to reject mail claiming `From: ...@{{.Host}}`."
+    why: |
+      SPF is a single DNS TXT record listing which servers may send
+      mail as your domain. Without it, an attacker emails your
+      customers, team, or partners as you — and the mail looks
+      legitimate. The expensive version: an invoice spoof, paid to the
+      attacker's account.
+
+      No `v=spf1` TXT record on `{{.Host}}`.
+    fix: |
+      Add a TXT record at your DNS provider on `{{.Host}}`.
+
+      - If you send no mail at all from this domain:
+        `v=spf1 -all`
+      - If you use mail providers, list each via `include:`:
+        `v=spf1 include:_spf.google.com include:sendgrid.net -all`
+
+      Cover every provider that sends "as" your domain (transactional,
+      CRM, helpdesk). Verify at
+      https://mxtoolbox.com/SuperTool.aspx?action=spf%3a{{.Host}}.
+      After SPF, do DMARC — they work together.

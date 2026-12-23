@@ -1,0 +1,66 @@
+id: wordpress.user-enum
+category: Stack hardening
+default_severity: high
+states:
+  good:
+    severity: info
+    title: "WordPress user enumeration endpoint is locked down"
+    subtitle: "{{.URL}} didn't return a public list of users."
+  bad:
+    title: "Your WordPress site lists every user via /wp-json/wp/v2/users"
+    subtitle: "{{.UserCount}} usernames downloadable from {{.URL}} — input for credential stuffing."
+    why: |
+      Unauthenticated `{{.URL}}` returned a JSON array of users.
+      Sample: `{{.UserNames}}`.
+
+      The WP REST API ships with `/wp-json/wp/v2/users` enabled by
+      default; many installs return every author's `slug` (the
+      login name) and `name`. With valid usernames, attackers run
+      credential-stuffing against `/wp-login.php` — they already
+      know who exists, so failed logins cost nothing.
+    fix: |
+      Block unauthenticated access to the users REST endpoint.
+
+      Add `wp-content/mu-plugins/disable-rest-users.php`:
+
+      ```
+      add_filter('rest_endpoints', function ($endpoints) {
+          unset($endpoints['/wp/v2/users']);
+          unset($endpoints['/wp/v2/users/(?P<id>[\d]+)']);
+          return $endpoints;
+      });
+      ```
+
+      Removes list + per-user endpoints from the public REST schema;
+      authenticated requests (Gutenberg, admin tooling) still work.
+
+      Create `wp-content/mu-plugins/` if it doesn't exist — `.php`
+      files there auto-load with no activation. On managed hosts
+      where you can't drop files, use a security plugin (Wordfence,
+      iThemes/Solid Security) to disable REST user enumeration.
+
+      Verify: `GET {{.URL}}` returns `rest_no_route` 404 or 401/403.
+    ai_prompt: |
+      Goal: drop a must-use plugin that removes
+      `/wp-json/wp/v2/users` and per-user endpoints from the public
+      REST schema.
+
+      Evidence:
+        URL: {{.URL}}
+        UserCount: {{.UserCount}}
+
+      Verify the finding first:
+        Find the WordPress install root and check for
+        `wp-content/mu-plugins/`. If the project uses Bedrock,
+        `mu-plugins` may be under `web/app/mu-plugins/`. If you can't
+        locate the WP root, stop and report.
+
+      Fix:
+        Create `wp-content/mu-plugins/disable-rest-users.php` (or
+        the Bedrock equivalent path) with the `rest_endpoints`
+        filter that unsets `/wp/v2/users` and the per-user route.
+
+      Verify the fix:
+        $ curl -s {{.URL}} | grep -E 'rest_no_route|^\['
+        Should show the `rest_no_route` JSON or 401/403, not an
+        array of users.

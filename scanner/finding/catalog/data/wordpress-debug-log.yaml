@@ -1,0 +1,74 @@
+id: wordpress.debug-log
+category: Stack hardening
+default_severity: high
+states:
+  good:
+    severity: info
+    title: "WordPress debug.log is not publicly accessible"
+    subtitle: "{{.URL}} doesn't return a PHP error log."
+    why: |
+      `wp-content/debug.log` (written when `WP_DEBUG_LOG` is on)
+      leaks file paths, SQL queries, stack traces, and sometimes
+      plaintext creds from `var_dump` debugging. Yours isn't
+      reachable.
+  bad:
+    severity: high
+    title: "Your WordPress debug.log is publicly downloadable"
+    subtitle: "{{.URL}} returns a real PHP error log ({{.LineCount}} lines)."
+    why: |
+      `{{.URL}}` returned `wp-content/debug.log`.
+
+      Preview: `{{.BodyPreview}}`
+
+      Leaks: absolute file paths (targets LFI/RFI attempts); SQL
+      with inlined parameter values (from `WP_DEBUG` console dumps);
+      stack traces revealing plugin list (CVE shopping list);
+      plaintext credentials when devs debug auth flows with
+      `var_dump`/`error_log()`.
+
+      Production debug logs are a dev-mode leak. Stop logging in
+      production AND make the file unreachable.
+    fix: |
+      1. **Audit the existing log for plaintext credentials** — any
+         token/password/API key visible in it. Rotate anything you
+         find. Fix the underlying error patterns the log surfaces —
+         don't just hide the file.
+      2. In `wp-config.php`, disable production debug logging:
+         `define('WP_DEBUG', false);` and remove `WP_DEBUG_LOG` or
+         gate it under a dev-env check.
+      3. Web-layer defense in depth:
+         `location ~* /wp-content/.*\.log$ { deny all; return 404; }`.
+      4. Delete the existing log
+         (`rm wp-content/debug.log`); only re-created if logging is
+         still on.
+    ai_prompt: |
+      Goal: disable production debug logging in `wp-config.php` and
+      add a web-server block for `wp-content/*.log`.
+
+      Evidence:
+        URL: {{.URL}}
+        Lines: {{.LineCount}}
+
+      Required (operator already did):
+        Reviewed the existing log for plaintext credentials and
+        rotated anything found. Deleted the log file. Don't
+        generate or invent credentials in code.
+
+      Verify the finding first:
+        Find `wp-config.php`. Check current `WP_DEBUG`,
+        `WP_DEBUG_LOG`, `WP_DEBUG_DISPLAY` values. Locate the
+        web-server config (nginx/Apache/Caddy) the project uses. If
+        you can't find `wp-config.php` or the web-server config,
+        stop and report.
+
+      Fix:
+        In `wp-config.php`, set `define('WP_DEBUG', false);` and
+        remove `WP_DEBUG_LOG` (or gate it under a dev-env check if
+        the project uses one — Bedrock convention is
+        `WP_ENV === 'development'`). Add the `/wp-content/*.log`
+        deny rule to the web-server config.
+
+      Verify the fix:
+        $ curl -I {{.URL}}
+        Returns 404. The log file is not recreated after a request
+        that would have produced an error.

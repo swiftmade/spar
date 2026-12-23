@@ -1,0 +1,62 @@
+id: netlify.config-exposed
+category: Stack hardening
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "Netlify deploy config files aren't publicly accessible"
+    subtitle: "/_redirects, /_headers, /netlify.toml are not reachable."
+  bad:
+    title: "Netlify config files publicly downloadable"
+    subtitle: "{{.URL}} returns deploy config — reveals redirect routes and custom response-header rules."
+    why: |
+      Netlify config file leaking:
+
+      {{range .Hits}}      - `{{.URL}}` (HTTP {{.Status}}) — `{{.BodyPreview}}`
+      {{end}}
+
+      Exposes: `_redirects` (every redirect rule, including proxies
+      with auth tokens in URLs); `_headers` (custom response
+      headers including internal-only ones); `netlify.toml` (build
+      commands, plugins, function directories, full deploy layout).
+    fix: |
+      These files belong at the project root, NOT in the publish
+      directory.
+
+      1. Check where they live in the repo. They should be at the
+         root, not in `public/` / `dist/` / `build/`.
+      2. If the framework copies the project root wholesale into
+         the publish dir, exclude these files.
+      3. Belt-and-suspenders: add to `_redirects`:
+         ```
+         /_redirects     /  404
+         /_headers       /  404
+         /netlify.toml   /  404
+         ```
+
+      Verify: `curl -I {{.URL}}` returns 404.
+    ai_prompt: |
+      Goal: move the Netlify config files out of the publish
+      directory so they aren't shipped as static assets.
+
+      Evidence:
+      {{range .Hits}}      - {{.URL}}
+      {{end}}
+
+      Verify the finding first:
+        Find `netlify.toml`, `_redirects`, `_headers` in the repo
+        and check their location relative to the configured publish
+        directory (`publish = "..."` in `netlify.toml`). Identify
+        the framework's static-output directory. If you can't find
+        the files or determine the publish dir, stop and report.
+
+      Fix:
+        Move config files to the project root if they're inside
+        the publish dir. If the framework's build copies project
+        root into the publish dir, exclude these via the framework's
+        ignore mechanism. Add 404 rules in `_redirects` covering
+        `/_redirects`, `/_headers`, `/netlify.toml`.
+
+      Verify the fix:
+        $ curl -sI {{.URL}} | head -1
+        Returns 404.

@@ -1,0 +1,85 @@
+id: supabase.open-schema
+category: Stack hardening
+default_severity: high
+states:
+  good:
+    severity: info
+    title: "Supabase REST schema isn't readable by the anon role"
+    subtitle: "{{.URLsChecked}} Supabase URL(s) inspected; anon key didn't return a table-disclosing schema."
+    why: |
+      Hit `/rest/v1/` with the anon key on each detected Supabase
+      project; response didn't include enumerable tables. Either RLS
+      blocks introspection or the anon role lacks the `SELECT`
+      grants.
+  warn:
+    title: "Supabase REST API discloses your schema to anon callers"
+    subtitle: "{{.TableCount}} table(s) listed in the OpenAPI doc at {{.URL}}."
+    why: |
+      Querying the PostgREST OpenAPI endpoint
+      (`{{.ProjectURL}}/rest/v1/`) with the anon JWT returned a
+      schema listing **{{.TableCount}}** tables:
+
+      {{range .Tables}}      - `{{.}}`
+      {{end}}
+
+      The list itself is recon (table names like `users`,
+      `payments`, `admin_users` are a roadmap). Tables without RLS,
+      or with `USING (true)` policies, are fully readable by anyone
+      with the anon key (which ships in every browser bundle —
+      public by design). PostgREST also exposes column lists and
+      types so attackers know exactly what to query.
+
+      Schema disclosure usually means at least one table has
+      `GRANT SELECT TO anon` without matching RLS row-level
+      policies.
+    fix: |
+      For each table in the disclosed list:
+
+      1. Supabase Dashboard → Authentication → Policies. Confirm
+         RLS is enabled
+         (`ALTER TABLE … ENABLE ROW LEVEL SECURITY;`).
+      2. Confirm policies cover SELECT/INSERT/UPDATE/DELETE
+         explicitly — never a placeholder `USING (true)`.
+      3. For tables anon shouldn't reach at all:
+         `REVOKE ALL ON public.<table> FROM anon;`.
+
+      Example owner-only policy:
+      ```
+      ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+      CREATE POLICY "read own row" ON public.users FOR SELECT
+        TO authenticated USING (id = auth.uid());
+      REVOKE SELECT ON public.users FROM anon;
+      ```
+
+      Verify with
+      `curl -s -H "apikey: <anon-key>" {{.ProjectURL}}/rest/v1/ | jq '.paths | keys'`
+      — returns `[]` or only paths you genuinely want public.
+    ai_prompt: |
+      Goal: add Supabase RLS policies and revoke unneeded anon grants
+      via SQL migrations.
+
+      Evidence:
+        ProjectURL: {{.ProjectURL}}
+        Tables visible to anon:
+      {{range .Tables}}      - {{.}}
+      {{end}}
+
+      Verify the finding first:
+        Find the project's SQL migrations directory (typically
+        `supabase/migrations/`). Look at existing policies for the
+        disclosed tables. Understand each table's intended access
+        pattern by inspecting the application code that reads from
+        them. If you can't find migrations or determine intent,
+        stop and report.
+
+      Fix:
+        Add a new migration that:
+        - Enables RLS on every disclosed table.
+        - Creates explicit policies for SELECT/INSERT/UPDATE/DELETE
+          matching the access pattern the app uses.
+        - Revokes anon grants for tables the app never reads
+          unauthenticated.
+
+      Verify the fix:
+        $ curl -s -H "apikey: <anon-key>" {{.ProjectURL}}/rest/v1/ | jq '.paths | keys'
+        Returns `[]` or only intentionally-public paths.

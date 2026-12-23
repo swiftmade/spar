@@ -1,0 +1,56 @@
+id: drupal.install-php
+category: Stack hardening
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "Drupal /install.php is not reachable"
+    subtitle: "The installer is blocked or removed."
+  bad:
+    severity: critical
+    title: "Drupal /install.php is publicly reachable"
+    subtitle: "{{.URL}} returns the Drupal installation wizard."
+    why: |
+      `{{.URL}}` returned the Drupal install wizard.
+
+      BodyPreview: `{{.BodyPreview}}`
+
+      The installer can be coerced into reconnecting the site to an
+      attacker-controlled database (instant admin takeover). Read
+      access alone discloses install state, version, profile, and
+      language. Some versions are exploitable via the install path
+      for unauthenticated RCE (Drupalgeddon-class).
+    fix: |
+      1. **Audit `users` table (especially uid=1) for unfamiliar
+         accounts** if the installer was reachable. Rotate admin
+         password and DB credentials defensively.
+      2. Delete `install.php` after the initial install — add to
+         the deploy hook so updates don't reinstate it.
+      3. Web-layer block:
+         `location = /install.php { deny all; return 404; }`
+         and the same for `/core/install.php`.
+    ai_prompt: |
+      Goal: delete `install.php` via deploy script and add a
+      web-layer block.
+
+      Evidence:
+        URL: {{.URL}}
+
+      Required (operator already did):
+        Audited the users table and rotated the admin password / DB
+        creds if needed.
+
+      Verify the finding first:
+        Find the deploy script and the web-server config. Confirm
+        whether the Drupal install is at `/`, `/core/`, or under a
+        docroot subdirectory.
+
+      Fix:
+        Add an `rm -f $DRUPAL_ROOT/install.php
+        $DRUPAL_ROOT/core/install.php` step to the deploy script.
+        Add `location = /install.php` and `location =
+        /core/install.php` deny rules to the web-server config.
+
+      Verify the fix:
+        $ curl -sI {{.URL}} | head -1
+        Returns 404 or 403.

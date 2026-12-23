@@ -1,0 +1,62 @@
+id: vercel.config-exposed
+category: Stack hardening
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "Vercel deploy config isn't publicly accessible"
+    subtitle: "/vercel.json and /.vercel/output/config.json aren't reachable."
+  bad:
+    title: "Vercel config file publicly downloadable"
+    subtitle: "{{.URL}} returns the deploy config."
+    why: |
+      Vercel deploy config leaking:
+
+      {{range .Hits}}      - `{{.URL}}` (HTTP {{.Status}}) — `{{.BodyPreview}}`
+      {{end}}
+
+      Exposes: rewrites/redirects (internal-route recon); custom
+      response headers including auth-bearing ones; function names
+      and runtimes; `env` references — names of every env var the
+      deploy uses (not values, but a target list).
+
+      The file is meant for build-time input, not static output.
+    fix: |
+      The file shouldn't be in the published static directory.
+      Common causes: framework with `public/vercel.json` instead of
+      project-root `vercel.json` (move it back); build step copying
+      project root into static output (exclude `vercel.json` and
+      `.vercel/`); custom rewrite matching `/vercel.json`.
+
+      Defensive `vercel.json` rule:
+      ```
+      "redirects": [
+        { "source": "/vercel.json", "destination": "/", "permanent": false },
+        { "source": "/.vercel/(.*)", "destination": "/", "permanent": false }
+      ]
+      ```
+
+      Verify: `curl -I {{.URL}}` returns 404 or redirect to `/`.
+    ai_prompt: |
+      Goal: stop Vercel from serving `vercel.json` (and `.vercel/`)
+      as static assets.
+
+      Evidence:
+      {{range .Hits}}      - {{.URL}}
+      {{end}}
+
+      Verify the finding first:
+        Find `vercel.json` in the repo. Check whether a copy exists
+        in `public/`, `dist/`, `build/`, or `static/`. Inspect the
+        framework's build config for steps that copy the project
+        root.
+
+      Fix:
+        Ensure `vercel.json` lives only at the project root. If
+        the framework copies the root into the static output,
+        exclude `vercel.json` and `.vercel/`. Add the defensive
+        redirect rules to `vercel.json`.
+
+      Verify the fix:
+        $ curl -sI {{.URL}} | head -1
+        Returns 404 or 302/308 to `/`.

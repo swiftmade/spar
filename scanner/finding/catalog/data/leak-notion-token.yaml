@@ -1,0 +1,54 @@
+id: leak.notion-token
+category: Exposure
+default_severity: high
+states:
+  bad:
+    title: "Notion integration token in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}} — read/write access to every page the integration is shared with."
+    why: |
+      Notion integration token in:
+
+          {{.BundleURL}}
+
+      Authenticates as an integration that's been shared with one or
+      more pages/databases. An attacker reads every shared page; with
+      write capabilities, modifies or deletes content. Internal
+      integrations have no OAuth scopes — full control inside the
+      pages they touch.
+
+      Matched value (redacted): `{{.Redacted}}`
+      Context: `{{.Context}}`
+    fix: |
+      1. https://www.notion.so/profile/integrations → this integration
+         → revoke/regenerate the secret before this change ships.
+      2. Audit which pages/databases the integration is shared with
+         (Notion → page → ⋯ → Connections). Disconnect anything that
+         doesn't need it.
+      3. Move Notion API calls to a backend route. There is no
+         client-safe Notion token.
+    ai_prompt: |
+      Goal: remove the leaked Notion token from the client bundle and
+      proxy `api.notion.com/v1/...` calls through a backend route.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Revoked/regenerated the integration secret in Notion and
+        stored the replacement in server-side secrets. Don't
+        generate, invent, or place a token in code.
+
+      Verify the finding first:
+        Grep for `secret_`, `ntn_`, and the first chars of
+        {{.Redacted}}. Check client-exposed env vars. If you can't
+        find the source, stop and report.
+
+      Fix:
+        Remove the token from client-bundle files. Add a backend
+        route reading `NOTION_TOKEN` from server-only env; replace
+        client `api.notion.com` calls with fetches to that route.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E '(secret_|ntn_)[A-Za-z0-9]+'
+        Should return nothing.

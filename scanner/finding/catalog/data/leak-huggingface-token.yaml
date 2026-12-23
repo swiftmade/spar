@@ -1,0 +1,59 @@
+id: leak.huggingface-token
+category: Exposure
+default_severity: high
+states:
+  bad:
+    title: "Hugging Face access token in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}} — read scope at minimum, often write/inference on private resources."
+    why: |
+      Hugging Face token (`hf_…`) in:
+
+          {{.BundleURL}}
+
+      HF tokens grant API access at the role set on issuance
+      (read/write/fine-grained). An attacker can read private repos
+      (models, datasets, Spaces); with write scope, push malicious
+      model weights that downstream users pull on
+      `from_pretrained` — that's a supply-chain attack. Inference
+      Endpoints can be run on your bill.
+
+      Matched value (redacted): `{{.Redacted}}`
+      Context: `{{.Context}}`
+    fix: |
+      1. Revoke at https://huggingface.co/settings/tokens before this
+         change ships.
+      2. Check private repos for unexpected commits. Check Inference
+         Endpoints usage for the last 14 days.
+      3. Generate a read-scoped replacement only if genuinely needed
+         server-side. For browser-context inference on public models,
+         no token is required.
+      4. Move any authenticated HF call to a backend route.
+    ai_prompt: |
+      Goal: remove the leaked HF token from the client bundle. Either
+      drop the token (if public-model inference works unauthenticated)
+      or proxy through a backend route.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Revoked the token at huggingface.co/settings/tokens and (if
+        needed) stored a read-only replacement in server-side secrets.
+        Don't generate, invent, or place a token in code.
+
+      Verify the finding first:
+        Grep for `hf_` and the first chars of {{.Redacted}}. Check
+        client-exposed env vars (`VITE_HF_*`, `NEXT_PUBLIC_HF_*`,
+        `PUBLIC_HF_*`, `REACT_APP_HF_*`). If you can't find the
+        source, stop and report.
+
+      Fix:
+        Remove the token from client-bundle files. For public-model
+        inference, use unauthenticated URLs. For private or
+        authenticated calls, add a backend route reading
+        `HF_TOKEN` from server-only env.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E 'hf_[A-Za-z0-9]{20,}'
+        Should return nothing.

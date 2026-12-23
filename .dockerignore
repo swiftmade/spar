@@ -1,0 +1,10 @@
+**/node_modules
+**/dist
+**/*.db
+**/*.db-*
+.env
+.git
+coverage
+README.md
+apps/server/test
+site

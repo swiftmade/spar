@@ -1,0 +1,47 @@
+id: exposure.robots-tells
+category: Exposure
+default_severity: low
+states:
+  good:
+    severity: info
+    title: "robots.txt on {{.Host}} doesn't leak sensitive paths"
+    subtitle: "{{.EntryCount}} directive(s) inspected; no admin/staging/internal patterns disclosed."
+    why: |
+      `Disallow:` entries don't point at anything obviously sensitive.
+      The file is doing its SEO job without giving away architecture.
+  warn:
+    title: "robots.txt on {{.Host}} discloses sensitive paths"
+    subtitle: "{{.TellCount}} `Disallow:` entries reveal paths an attacker would otherwise have to guess."
+    why: |
+      Attackers `curl` `robots.txt` first — it's a list of exactly
+      the paths you don't want public.
+
+      Entries we noticed:
+
+      {{range .Tells}}      - `{{.Path}}` ({{.Reason}})
+      {{end}}
+
+      Whether each is a real finding depends on protection:
+      - Auth-gated paths in `robots.txt` are a small recon gift, not
+        an incident.
+      - Paths "hidden" only by not being linked anywhere are now
+        linked — `robots.txt` is the link.
+
+      Fix is per-path: gate the path properly. Hiding the entry
+      doesn't hide the path.
+    fix: |
+      For each path: gate it properly.
+
+      - **Admin paths** — require authentication. WordPress's
+        `/wp-admin/` is fine to disclose because it's behind login;
+        a custom `/admin-panel/` needs the same.
+      - **Staging / dev / test** — should not be reachable from the
+        production doc root at all. Move to a separate host
+        (`staging.{{.Host}}`) with its own access control.
+      - **Backup paths** — see `exposure.backup-files`. Don't host
+        backups under the doc root.
+      - **`/api/internal`** style — gate at the API layer with auth.
+        Firewall off entirely if internal-only.
+
+      Don't just remove `Disallow:` lines — the paths still exist;
+      Google just starts crawling them.

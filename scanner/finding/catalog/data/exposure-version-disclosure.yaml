@@ -1,0 +1,73 @@
+id: exposure.version-disclosure
+category: Exposure
+default_severity: low
+states:
+  good:
+    severity: info
+    title: "No software version numbers leaked in response headers"
+    subtitle: "`Server`, `X-Powered-By`, and friends don't carry digits-dotted versions."
+    why: |
+      Inspected the response headers; no specific version numbers
+      found. Attackers can't trivially shop the CVE database against
+      a known build of your stack.
+  warn:
+    title: "Software versions are leaking in response headers on {{.Host}}"
+    subtitle: "{{.Count}} header(s) reveal specific versions. Makes targeted CVE-matching trivial."
+    why: |
+      Version-disclosing headers on `{{.URL}}`:
+
+      {{range .Leaks}}      - `{{.Header}}: {{.Value}}` → {{.Product}} **{{.Version}}**
+      {{end}}
+
+      Not a vulnerability — a recon shortcut. With the exact
+      version, an attacker matches public CVEs to your build,
+      skipping fingerprinting work. Hiding the version is
+      obscurity, not security; you're still vulnerable to anything
+      unpatched. But it raises the bar for opportunistic attackers.
+    fix: |
+      Strip the version components, or replace the headers entirely.
+
+      - nginx: `server_tokens off;` in `http {}`.
+      - Apache: `ServerTokens Prod` + `ServerSignature Off`.
+      - Express: `app.disable('x-powered-by')`.
+      - PHP: `expose_php = Off` in `php.ini`.
+      - Spring Boot: disable banners; strip server headers via a
+        `WebSecurityCustomizer`.
+      - ASP.NET Core: `o.AddServerHeader = false` on Kestrel; remove
+        `X-AspNet-Version` via `<httpProtocol>` config.
+      - WordPress: mu-plugin
+        `remove_action('wp_head', 'wp_generator')` +
+        `add_filter('the_generator', '__return_empty_string')`.
+      - CDN-level strip (Cloudflare/Fastly/Vercel): Response Header
+        Transform rule. Cheapest; works regardless of origin stack.
+
+      Verify
+      `curl -I https://{{.Host}}/ | grep -iE 'Server|X-Powered|X-AspNet|X-Generator'`
+      — headers gone, or version digits stripped (`Server: nginx`
+      OK; `Server: nginx/1.18.0` is what we flagged).
+    ai_prompt: |
+      Goal: strip version digits from response headers (`Server`,
+      `X-Powered-By`, `X-AspNet-Version`, `X-Generator`).
+
+      Evidence:
+      {{range .Leaks}}      - {{.Header}}: {{.Value}}
+      {{end}}
+
+      Verify the finding first:
+        Identify the stack from the leaking headers and find the
+        matching config: nginx config (`server_tokens`), Apache
+        config (`ServerTokens`), Express init code
+        (`app.disable('x-powered-by')`), `php.ini` (`expose_php`),
+        Spring `application.properties`, WordPress mu-plugins
+        directory. Or look for a CDN config file
+        (`wrangler.toml`/`vercel.json`/Fastly VCL). If you can't
+        find the relevant config, stop and report.
+
+      Fix:
+        Apply the matching directive in the located config. Prefer
+        CDN-level header stripping if a CDN is in front — one place
+        to change, applies to everything.
+
+      Verify the fix:
+        $ curl -sI https://{{.Host}}/ | grep -iE 'server|x-powered|x-aspnet|x-generator'
+        No version digits in any header.

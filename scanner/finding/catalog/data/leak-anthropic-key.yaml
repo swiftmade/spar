@@ -1,0 +1,61 @@
+id: leak.anthropic-key
+category: Exposure
+default_severity: critical
+states:
+  bad:
+    title: "Anthropic (Claude) API key in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}} — anyone can read it and burn Claude credits on your account."
+    why: |
+      Anthropic API key in:
+
+          {{.BundleURL}}
+
+      `sk-ant-api03-…` / `sk-ant-admin01-…` keys authenticate calls to
+      the Claude API. An attacker who copies this from your bundle
+      runs completions, tool calls, and admin operations under your
+      account until rotation. The bill lands on you.
+
+      Matched value (redacted): `{{.Redacted}}`
+      Context: `{{.Context}}`
+    fix: |
+      1. Revoke at https://console.anthropic.com/settings/keys before
+         this change ships.
+      2. Generate a replacement; store in server-side secrets, never
+         in `VITE_*` / `NEXT_PUBLIC_*` / `PUBLIC_*` / `REACT_APP_*`.
+      3. Check the Anthropic console's Usage dashboard for the last
+         14 days.
+      4. Move Claude calls to a backend route — client posts user
+         input to your backend; backend calls Anthropic.
+      5. Treat git history as compromised — rotation is the only fix.
+    ai_prompt: |
+      Goal: remove the leaked Anthropic key from the client bundle and
+      proxy Claude calls through a backend route. The (rotated) key
+      lives server-side.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Revoked the old key at console.anthropic.com and stored a
+        replacement in server-side secrets. Don't generate, invent,
+        or place a key in code.
+
+      Verify the finding first:
+        Grep the repo for `sk-ant-` and for the first chars of
+        {{.Redacted}}. Check client-exposed env vars (`VITE_*`,
+        `NEXT_PUBLIC_*`, `PUBLIC_*`, `REACT_APP_*`). If you can't
+        find the source, stop and report.
+
+      Fix:
+        Remove every key reference from client-bundle files. Add a
+        backend route that calls the Anthropic SDK reading
+        `ANTHROPIC_API_KEY` from server-only env. Replace each
+        client-side `new Anthropic(...)` or direct `fetch` to
+        `api.anthropic.com` with a fetch to that backend route.
+        Remove `@anthropic-ai/sdk` from client-only files.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E 'sk-ant-(api|admin)'
+        Should return nothing. Claude-powered features still work
+        through the backend route.

@@ -1,0 +1,87 @@
+id: dns.dnssec
+category: DNS
+default_severity: medium
+tags: [extra-hardening]
+states:
+  good:
+    severity: info
+    title: "DNS zone is DNSSEC-signed and validated"
+    subtitle: "Resolvers can cryptographically verify answers for {{.Host}}."
+    why: |
+      We queried `{{.Host}}` with DNSSEC OK and the resolver returned the
+      Authenticated Data (AD) flag — the chain of trust from the root,
+      through the parent zone, down to your records validates end-to-end.
+
+      `{{.Notes}}`
+
+      Practical effect: an on-path attacker can't forge a DNS answer for
+      your domain without controlling the signing key. Roughly 10% of
+      public zones do this; yours is one of them.
+  bad:
+    severity: high
+    title: "DNS zone has a broken DNSSEC chain"
+    subtitle: "{{.Host}} is partly DNSSEC-configured but doesn't validate end-to-end — {{.Reason}}."
+    why: |
+      We queried `{{.Host}}` with DNSSEC OK. The chain is half-configured:
+      `{{.Reason}}`.
+
+      Why this matters:
+
+      - **Validating resolvers SERVFAIL.** Users on Cloudflare 1.1.1.1,
+        Google 8.8.8.8, and many ISP resolvers see "site unreachable"
+        instead of your site.
+      - **You think you have DNSSEC but you don't.** The trust chain
+        doesn't validate; the protection isn't in place.
+
+      Most common cause: DNS migrated to a new provider (new signing
+      keys) but the DS record at the registrar wasn't updated. Or vice
+      versa — DS exists at the registrar but signing was turned off.
+
+      Evidence: `Authenticated={{.Authenticated}} HasDNSKEY={{.HasDNSKEY}} HasDS={{.HasDS}}`.
+    fix: |
+      1. Identify which side is broken:
+         - **DNSKEY present, DS missing** → the **registrar** is wrong.
+           Copy the DS record values from your DNS provider's dashboard
+           into the registrar's DNSSEC settings.
+         - **DS present, DNSKEY missing** → the **DNS provider** is wrong.
+           Either re-enable signing for the zone, or remove the stale DS
+           at the registrar.
+      2. Wait minutes-to-hours for the TLD to publish the change.
+      3. Verify at https://dnsviz.net/d/{{.Host}}/dnssec/ — the chain
+         should be solid green from root to your zone.
+  warn:
+    severity: low
+    title: "DNS zone is not DNSSEC-signed"
+    subtitle: "{{.Host}} doesn't publish DNSSEC records. Defense-in-depth — most sites of any size safely skip this; relevant for high-stakes domains (banking, government, healthcare)."
+    why: |
+      We queried `{{.Host}}` with DNSSEC OK and saw no DNSKEY or DS — the
+      zone isn't signed.
+
+      What this means:
+
+      - An on-path attacker (hostile Wi-Fi, hijacked resolver, BGP
+        hijack) can substitute the IP for your domain. TLS catches most
+        of these via cert validation, but DV cert issuance is itself
+        DNS-dependent.
+      - Adoption is ~10% globally. Google, GitHub, Twitter, Amazon all
+        skip DNSSEC. For a typical SaaS or marketing site, the threat
+        model is theoretical.
+
+      We surface this so you can decide — high-stakes domains usually
+      should enable it; most sites legitimately can skip.
+
+      `{{.Notes}}`
+    fix: |
+      Skip unless you handle regulated data (finance, healthcare, gov) or
+      you want the defense-in-depth. To enable:
+
+      1. Verify your DNS provider AND registrar both support DNSSEC.
+         Cloudflare, Route 53, Google Cloud DNS, NS1, DNSimple do;
+         Cloudflare Registrar, Namecheap, Gandi, GoDaddy, Route 53
+         Domains do. If either doesn't, migrate first.
+      2. Turn on DNSSEC at the DNS provider. It generates a signing key
+         and outputs DS record values.
+      3. Copy the DS record values into the registrar's DNSSEC settings.
+      4. Wait for the TLD to publish (minutes to hours).
+      5. Verify at https://dnsviz.net/d/{{.Host}}/dnssec/ — chain should
+         be solid green.

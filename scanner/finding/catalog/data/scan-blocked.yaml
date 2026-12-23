@@ -1,0 +1,38 @@
+id: scan.blocked
+category: Scan engine
+default_severity: high
+states:
+  bad:
+    severity: high
+    title: "Scan blocked by {{.Vendor}} — checks aborted"
+    subtitle: "{{.Vendor}} returned a {{.Kind}} page ({{.Reason}}, HTTP {{.Status}}) instead of your site."
+    why: |
+      Fetching `{{.URL}}` returned a {{.Vendor}} {{.Kind}} page, not your
+      site. Body-scanning checks (CSP, headers, meta tags, leaked
+      credentials, source maps, framework detection, exposures) would
+      have false-passed against the challenge page, so we aborted.
+
+      Signal: `{{.Reason}}` · Status: HTTP {{.Status}} · URL: `{{.URL}}`
+
+      Ran anyway: DNS recon, TLS handshake (cert, versions, OCSP),
+      block detection itself. Didn't run: every HTTP-body / header /
+      framework-specific / credential-leak check.
+    fix: |
+      Pick one:
+
+      1. **Allowlist the scanner.** Match `User-Agent:
+         spar/0.1` (or the source IP) and skip WAF rules.
+         Cloudflare → Security → WAF → Custom rule "Skip".
+         AWS WAF → IP-allowlist rule in the WebACL.
+         Sucuri / Akamai / Imperva / DataDome / F5 → equivalent
+         allowlist panel.
+      2. **Scan from inside your network** if the WAF allowlists your
+         own infrastructure.
+      3. **Pause the WAF** for the scan window and re-enable straight
+         after (only on managed CDNs without an allowlist option).
+
+      Don't try to evade the WAF with a faked UA. The scanner is
+      transparent on purpose.
+
+      Verify by re-running — `scan.blocked` should disappear and real
+      check results populate.

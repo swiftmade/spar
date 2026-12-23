@@ -1,0 +1,17 @@
+# Don't ship local caches / build artifacts into the image.
+.git/
+.github/
+.idea/
+.vscode/
+*.log
+report.html
+report.json
+report.ndjson
+
+# Renderer's local install lives under node_modules — the Dockerfile reruns
+# `npm install` inside the image so we never want the host's copy.
+renderer/node_modules/
+
+# Test reports / scratch.
+coverage.out
+*.test

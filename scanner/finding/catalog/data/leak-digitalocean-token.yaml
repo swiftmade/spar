@@ -1,0 +1,55 @@
+id: leak.digitalocean-token
+category: Exposure
+default_severity: critical
+states:
+  bad:
+    title: "DigitalOcean personal access token in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}} — full API access to your DigitalOcean account."
+    why: |
+      DigitalOcean PAT (`dop_v1_…`) in:
+
+          {{.BundleURL}}
+
+      DO PATs grant API access at whatever scope was set on issuance
+      (default: full read/write). An attacker can create expensive
+      Droplets / GPU instances on your bill, read/destroy Spaces and
+      databases, provision Kubernetes / load balancers / snapshots.
+
+      Matched value (redacted): `{{.Redacted}}`
+      Context: `{{.Context}}`
+    fix: |
+      1. Revoke at https://cloud.digitalocean.com/account/api/tokens
+         before this change ships.
+      2. Audit Account → Recent activity for the last 14 days.
+         Destroy any unfamiliar Droplets / Spaces / databases.
+      3. Generate a replacement only if needed server-side; scope it
+         to the minimum required.
+      4. Move any client-side DO API call to a backend route.
+    ai_prompt: |
+      Goal: remove the leaked DigitalOcean token from the client
+      bundle and move any DO API calls to a backend route.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Revoked the token at cloud.digitalocean.com and stored the
+        replacement (if needed) in server-side secrets. Don't
+        generate, invent, or place a token in code.
+
+      Verify the finding first:
+        Grep for `dop_v1_` and the first chars of {{.Redacted}}. Check
+        client-exposed env vars (`VITE_DO_*`, `NEXT_PUBLIC_DO_*`,
+        `PUBLIC_DO_*`, `REACT_APP_DO_*`). If you can't find the
+        source, stop and report.
+
+      Fix:
+        Remove every token reference from client-bundle files. Add a
+        backend route reading `DO_API_TOKEN` from server-only env;
+        replace client `api.digitalocean.com` calls with fetches to
+        that route.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E 'dop_v1_'
+        Should return nothing.

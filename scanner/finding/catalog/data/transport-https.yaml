@@ -1,0 +1,46 @@
+id: transport.https
+category: Transport security
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "HTTPS is reachable on {{.Host}}"
+    subtitle: "TLS handshake completed and the server responded over `https://`."
+    why: |
+      `https://{{.Host}}/` returned HTTP {{.HTTPSStatus}}. Baseline met.
+      Specific TLS posture (weak versions, cert chain, expiry, HSTS) is
+      covered by separate Transport findings.
+  bad:
+    severity: critical
+    title: '{{if eq .FailureMode "downgrade-to-http"}}HTTPS endpoint redirects users back to HTTP{{else}}Site is not reachable over HTTPS{{end}}'
+    subtitle: '{{if eq .FailureMode "downgrade-to-http"}}{{.Host}} accepts `https://` then redirects to `{{.HTTPSFinalURL}}` — HTTPS-stripping, worse than no HTTPS.{{else}}{{.Host}} answers on HTTP (status {{.HTTPStatus}}) but HTTPS failed: {{.HTTPSError}}{{end}}'
+    why: |
+      {{if eq .FailureMode "downgrade-to-http"}}`https://{{.Host}}/` redirects to `{{.HTTPSFinalURL}}` — plaintext.
+      Worse than no HTTPS: users see the padlock briefly, then end up
+      on HTTP. Anyone in the network path can MITM the traffic (the
+      sslstrip class of attack). The fix is to serve real content on
+      `https://` and redirect `http://` → `https://`, not the other
+      way.{{else}}`https://{{.Host}}/` failed with `{{.HTTPSError}}`.
+      `http://{{.Host}}/` works (status {{.HTTPStatus}}) — host is up,
+      but only in plaintext.{{end}}
+
+      Plaintext means every request and response — session cookies,
+      tokens, form fields, the HTML — is readable and modifiable by
+      anyone in the path. Browsers show "Not Secure" in the address
+      bar. Service workers, HTTP/2, HTTP/3, secure cookies, and
+      mixed-content protection all require HTTPS to work.
+
+      Let's Encrypt is free. Every major CDN (Cloudflare, Fastly,
+      Vercel, Netlify, CloudFront) terminates TLS at no cost.
+    fix: |
+      1. Pick a TLS terminator. Cheapest: put a CDN in front
+         (Cloudflare, Vercel, Netlify, CloudFront) — auto-issued cert
+         in minutes. Origin-terminated: Let's Encrypt + Caddy / nginx
+         + certbot / cert-manager on Kubernetes.
+      2. Verify the cert is issued and the origin serves over 443.
+         `curl -I https://{{.Host}}/` should return headers.
+      3. Add an `http://` → `https://` 301 redirect at the same layer.
+         CDN: enable "Always Use HTTPS". Origin: nginx
+         `return 301 https://$host$request_uri;` on port 80.
+      4. Enable HSTS once HTTPS is solid (`transport.hsts` finding has
+         the exact header).

@@ -1,0 +1,80 @@
+id: graphql.introspection
+category: API surface
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "GraphQL introspection is disabled on {{.Host}}"
+    subtitle: "Endpoint at {{.URL}} refused the `{__schema}` query."
+    why: |
+      Hit GraphQL endpoints with the canonical introspection query;
+      server refused (`Cannot query field "__schema"`). Attackers
+      can't enumerate every type/field/mutation — they have to
+      discover the API surface the hard way.
+  bad:
+    severity: medium
+    title: "GraphQL introspection is exposed on {{.Host}}"
+    subtitle: "{{.URL}} returned a full schema ({{.TypeCount}} types)."
+    why: |
+      `{{.URL}}` returned a full schema with **{{.TypeCount}}**
+      types.
+
+      BodyPreview: `{{.BodyPreview}}`
+
+      Gives attackers: every type and field (including admin-only
+      ones hoped-to-be-hidden by obscurity); every mutation
+      signature with arguments and return types; argument validation
+      hints (custom scalars like `UserUUID` vs plain `String`);
+      sometimes the exact GraphQL server in use (CVE-matching).
+
+      Introspection is for dev tooling (IDE autocomplete, schema
+      generators, Playground) — never production. One config flag
+      to fix.
+    fix: |
+      Disable in production:
+
+      - Apollo Server: `new ApolloServer({ introspection: process.env.NODE_ENV !== 'production' })`.
+      - graphql-yoga: `plugins: [useDisableIntrospection()]`.
+      - gqlgen (Go): `server.AroundOperations` middleware rejecting
+        `IntrospectionQuery` and `__schema`/`__type` field
+        selections.
+      - graphql-ruby: `disable_introspection_entry_points` in the
+        schema.
+      - Strawberry (Python): `StrawberryConfig(disable_field_suggestions=True)`
+        + `gql_introspection=False` in the integration.
+      - Hasura: `HASURA_GRAPHQL_DISABLE_INTROSPECTION=true`.
+      - NestJS + GraphQL: `introspection: false, playground: false`
+        in `GraphQLModule.forRoot`.
+
+      Also turn off GraphQL Playground/GraphiQL UI and field
+      suggestions ("did you mean `userById`?") — they leak field
+      names via error messages even with introspection off.
+
+      Verify:
+      `curl 'https://{{.Host}}/graphql?query=%7B__schema%7Btypes%7Bname%7D%7D%7D'`
+      — expect `errors` with `"Cannot query field __schema"`.
+    ai_prompt: |
+      Goal: disable GraphQL introspection (and Playground/GraphiQL
+      UI, and field suggestions) in production.
+
+      Evidence:
+        URL: {{.URL}}
+        TypeCount: {{.TypeCount}}
+
+      Verify the finding first:
+        Identify the GraphQL server in use from `package.json` /
+        `go.mod` / `Gemfile` / `requirements.txt`. Find where it's
+        instantiated (Apollo `new ApolloServer(...)`, Yoga
+        `createYoga(...)`, gqlgen handler setup, etc.). Find the
+        production environment detection the project uses.
+
+      Fix:
+        At the server instantiation site, gate `introspection`,
+        `playground`, and field-suggestions on a non-production env
+        check. For servers where field suggestions are a separate
+        plugin/config (graphql-yoga's `useDisableIntrospection`
+        covers both), include that plugin.
+
+      Verify the fix:
+        $ curl -sX POST -H 'Content-Type: application/json' -d '{"query":"{__schema{types{name}}}"}' {{.URL}}
+        Returns an error mentioning `__schema` is disabled.

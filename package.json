@@ -1,0 +1,14 @@
+{
+  "name": "spar",
+  "private": true,
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@10.29.1",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "dev:server": "pnpm --filter @spar/server dev",
+    "dev:web": "pnpm --filter @spar/web dev"
+  }
+}

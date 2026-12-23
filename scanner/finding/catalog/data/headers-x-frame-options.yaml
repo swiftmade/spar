@@ -1,0 +1,59 @@
+id: headers.x-frame-options
+category: Security headers
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "Clickjacking protection is configured"
+    subtitle: "{{.Host}} sets {{.HeaderName}} (or CSP frame-ancestors), so other sites can't embed it."
+    why: |
+      We saw either `X-Frame-Options` or a `frame-ancestors` directive in your
+      Content-Security-Policy. Either one stops other sites from embedding
+      your pages in `<iframe>`s — which prevents a class of attack called
+      **clickjacking**, where an attacker tricks users into clicking
+      something inside your site by overlaying their own UI on top.
+
+      Header value: `{{.HeaderValue}}`
+  bad:
+    title: "Your site can be embedded by anyone (clickjacking risk)"
+    subtitle: "{{.Host}} doesn't tell browsers to block being put inside an iframe on another site."
+    why: |
+      Without `X-Frame-Options` or a CSP `frame-ancestors` directive, any other
+      website can embed your pages in an invisible `<iframe>`. This enables
+      **clickjacking**: the attacker stacks their own UI on top of yours,
+      tricks the user into clicking a button (e.g. "transfer funds", "change
+      password"), and the click goes through to your site as if the user
+      meant it.
+
+      This isn't a hypothetical — clickjacking attacks against banks, social
+      networks, and SaaS dashboards happen regularly.
+    fix: |
+      `{{.Host}}` can be embedded in iframes (clickjacking risk). Copy the agent
+      prompt below into Cursor or Claude Code to add `frame-ancestors` or
+      `X-Frame-Options` for
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}your stack{{end}}.
+    ai_prompt: |
+      ## Observed stack
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}Find where this project sets response headers{{end}}
+
+      ## Goal
+      Add clickjacking protection: prefer `Content-Security-Policy: frame-ancestors 'self'`,
+      or `X-Frame-Options: SAMEORIGIN` as fallback.
+
+      ## 1. Autonomous (do first)
+      - Search for existing CSP / security headers in the repo.
+      - If CSP exists, add or extend `frame-ancestors` (list partner origins if
+        the codebase shows intentional cross-origin embeds).
+      - Otherwise add `X-Frame-Options: SAMEORIGIN` in the stack layer:
+      {{if .HasVercel}}  - `vercel.json` or Next `headers()`{{end}}
+      {{if .HasNetlify}}  - `_headers` / `netlify.toml`{{end}}
+      {{if .HasCloudflare}}  - Worker or Transform Rule in `wrangler.toml`{{end}}
+      {{if .HasNginx}}  - nginx `add_header X-Frame-Options`{{end}}
+      - Implement in repo via MCP/terminal.
+
+      ## 2. Manual (human only)
+      {{if .HasCloudflare}}1. https://dash.cloudflare.com/ → **Rules** → **Transform Rules** → add `X-Frame-Options: SAMEORIGIN`
+      {{end}}
+
+      ## 3. Verify
+        curl -sI https://{{.Host}}/ | grep -iE 'frame-options|frame-ancestors'

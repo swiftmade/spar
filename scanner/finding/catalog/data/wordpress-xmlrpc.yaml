@@ -1,0 +1,64 @@
+id: wordpress.xmlrpc
+category: Stack hardening
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "WordPress XML-RPC endpoint is not reachable"
+    subtitle: "Probing {{.URL}} didn't return an XML-RPC server response."
+  warn:
+    title: "WordPress XML-RPC is reachable at {{.URL}}"
+    subtitle: "Unless you rely on it (Jetpack, WP mobile app, IFTTT), this endpoint should be disabled."
+    why: |
+      `{{.URL}}` returned the standard WP XML-RPC response.
+
+      Why it matters: `system.multicall` lets a single request try
+      hundreds of username/password pairs at once (bypasses
+      rate-limits that only count requests). `pingback.ping` can be
+      used as a DDoS reflector against third parties. Most modern
+      sites don't use XML-RPC — only Jetpack, the WP mobile app, and
+      a few automations (IFTTT, some Mailchimp integrations) still
+      rely on it.
+    fix: |
+      Confirm what uses XML-RPC first — search the repo for
+      `xmlrpc` or `jetpack` references, or ask the project owner.
+
+      **If not in use**: block `/xmlrpc.php`. Web layer:
+      `location = /xmlrpc.php { deny all; return 404; }`. Or via
+      `wp-content/mu-plugins/disable-xmlrpc.php`:
+      `add_filter('xmlrpc_enabled', '__return_false')` plus an
+      `X-Pingback` header unset.
+
+      **If in use**: don't disable. Restrict the abusable methods
+      via an mu-plugin's `xmlrpc_methods` filter that unsets
+      `pingback.ping` and `pingback.extensions.getPingbacks`. Rate-
+      limit `/xmlrpc.php` at the CDN or web server (e.g. 10/min/IP).
+    ai_prompt: |
+      Goal: either disable `/xmlrpc.php` (if not in use) or restrict
+      abusable methods + rate-limit (if in use).
+
+      Evidence:
+        URL: {{.URL}}
+
+      Verify the finding first:
+        Search the repo for `xmlrpc` and `jetpack` references and
+        check plugin configs. Find `wp-content/mu-plugins/` and the
+        web-server config the project uses. Determine whether
+        XML-RPC is actively needed. If you can't determine that,
+        stop and report what you found so the operator can decide.
+
+      Fix:
+        Not-in-use case: add the `/xmlrpc.php` deny rule to the
+        web-server config; create
+        `wp-content/mu-plugins/disable-xmlrpc.php` filtering
+        `xmlrpc_enabled` to false and unsetting the `X-Pingback`
+        header.
+        In-use case: create
+        `wp-content/mu-plugins/restrict-xmlrpc.php` filtering
+        `xmlrpc_methods` to unset pingback methods; add a CDN/web-
+        server rate limit on the path.
+
+      Verify the fix:
+        $ curl -s {{.URL}} -X POST -d '<?xml version="1.0"?><methodCall><methodName>system.listMethods</methodName></methodCall>' | head -c 200
+        Either 404/403, or the response no longer lists
+        `pingback.ping` in the available methods.

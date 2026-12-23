@@ -1,0 +1,134 @@
+id: transport.mixed-content
+category: Transport security
+default_severity: high
+states:
+  good:
+    severity: info
+    title: "No mixed content across {{.PagesScanned}} HTTPS page(s)"
+    subtitle: "Every resource on every scanned page uses https://."
+    why: |
+      We scanned {{.PagesScanned}} HTTPS page(s) on `{{.Host}}` for `src=`
+      and `href=` attributes pointing at `http://` URLs. None found.
+      Browsers load each page with a solid lock and no "Not Secure"
+      warnings.
+  warn:
+    title: "Passive mixed content across {{.PagesScanned}} HTTPS page(s) ({{.PassiveCount}} resource(s))"
+    subtitle: "Images, audio, or video referenced over http:// — browsers load them but show a 'Not Secure' indicator."
+    why: |
+      We scanned {{.PagesScanned}} page(s) on `{{.Host}}` and found
+      {{.PassiveCount}} resource(s) loaded over plaintext `http://`:
+
+      {{range .Passive}}      - `<{{.Tag}}>` → `{{.URL}}` (on `{{.Page}}`)
+      {{end}}
+
+      These are *passive* mixed content (images, audio, video, sources,
+      tracks). Browsers load them but show a "Not Secure" / broken-lock
+      indicator. They're also network-tappable — anyone in the path can
+      see which images your users load.
+    fix: |
+      1. For each URL above, switch `http://` → `https://` at the
+         emission site (template, component, framework config).
+      2. If a third-party CDN doesn't serve HTTPS, host the file
+         yourself or move to a CDN that does. Every modern CDN supports
+         HTTPS at no cost.
+      3. For URLs coming from user-generated content, add a rewrite
+         step in your renderer that upgrades `http://` → `https://`
+         before output.
+      4. As defense in depth, send
+         `Content-Security-Policy: upgrade-insecure-requests` — browsers
+         retry `http://` requests as `https://` before warning.
+      5. Refetch the page with DevTools → Console open. "Mixed Content"
+         messages should be gone.
+    ai_prompt: |
+      Goal: replace every passive mixed-content reference on
+      {{.Host}}'s home page with https://.
+
+      Evidence — the scan found these resources loaded over http:// on
+      the HTTPS home page:
+      {{range .Passive}}  - <{{.Tag}}> {{.URL}}
+      {{end}}
+
+      Verify the finding first:
+        Locate where each URL is emitted — could be HTML templates,
+        components, framework config ("site URL" / "base URL"
+        settings), a CMS / database, or a third-party SDK injecting
+        markup at runtime. If you can't find the source, stop and
+        report where you looked.
+
+      Fix:
+        Switch each URL to https://. For URLs coming from a CMS or
+        database, add a render-time rewrite instead of editing the
+        source. If a third-party host doesn't speak HTTPS, surface that
+        to the operator — they need to decide (replacement, self-host,
+        or remove).
+
+      Verify the fix:
+        $ curl -s https://{{.Host}}/ | grep -iE 'src="http:|href="http:'
+        Should return nothing.
+  bad:
+    title: "Active mixed content across {{.PagesScanned}} HTTPS page(s) ({{.ActiveCount}} blocked resource(s))"
+    subtitle: "Scripts, iframes, or stylesheets loaded over http:// — blocked by every modern browser. The page is broken for real users."
+    why: |
+      Across {{.PagesScanned}} scanned page(s) on `{{.Host}}` we found
+      {{.ActiveCount}} *active* mixed content references — these are
+      resources browsers block entirely on an HTTPS page (script,
+      iframe, link rel=stylesheet, object, embed):
+
+      {{range .Active}}      - `<{{.Tag}}>` → `{{.URL}}` (on `{{.Page}}`)
+      {{end}}
+      {{if .Passive}}
+      Plus {{.PassiveCount}} passive mixed content reference(s):
+
+      {{range .Passive}}      - `<{{.Tag}}>` → `{{.URL}}` (on `{{.Page}}`)
+      {{end}}{{end}}
+
+      Why this is high severity:
+
+      - **Browsers refuse to load these.** Your page renders without the
+        scripts / styles / iframes — broken UI, broken analytics, broken
+        auth widgets.
+      - **Historically an MITM goldmine.** An attacker on the network
+        swaps the http:// JS for malicious JS, with the same authority
+        as your real code.
+      - **Users see "Not Secure"** in the address bar plus console
+        errors.
+    fix: |
+      1. For each URL above, switch `http://` → `https://` at the
+         emission site (template, component, framework "site URL"
+         setting).
+      2. If a third-party doesn't serve HTTPS, you can't load their
+         script — find a replacement, self-host, or remove the integration.
+      3. For framework-emitted absolute URLs (WordPress `home_url()`,
+         Drupal base URL, Rails `default_url_options`), fix the
+         framework setting once and every URL updates globally.
+      4. As defense in depth, send
+         `Content-Security-Policy: upgrade-insecure-requests` during
+         the transition and `block-all-mixed-content` once clean.
+      5. Refetch the page. "Mixed Content" messages gone, lock is solid,
+         no broken sub-resources.
+    ai_prompt: |
+      Goal: replace every active-mixed-content reference on
+      {{.Host}}'s home page with https://. The browser is blocking
+      these resources, so the page is broken until this is fixed.
+
+      Evidence — scripts / iframes / stylesheets loaded over http://:
+      {{range .Active}}  - <{{.Tag}}> {{.URL}}
+      {{end}}{{if .Passive}}Plus passive references (img/audio/video):
+      {{range .Passive}}  - <{{.Tag}}> {{.URL}}
+      {{end}}{{end}}
+
+      Verify the finding first:
+        Locate where each URL is emitted — likely an HTML template,
+        component, framework "site URL" setting (WP_HOME, Laravel
+        APP_URL, Rails default_url_options, etc.), or a CMS / database
+        row. For CMS-stored URLs, prefer the framework's
+        search-replace tooling (wp-cli, drush) over raw SQL. If you
+        can't find a source, stop and report.
+
+      Fix:
+        Switch each URL to https://. If a third-party doesn't speak
+        HTTPS, the integration has to change — surface to the operator.
+
+      Verify the fix:
+        $ curl -s https://{{.Host}}/ | grep -iE '<(script|iframe)[^>]*http:|<link[^>]*stylesheet[^>]*http:'
+        Should return nothing.

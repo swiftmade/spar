@@ -1,0 +1,42 @@
+id: joomla.manifest
+category: Stack hardening
+default_severity: low
+states:
+  good:
+    severity: info
+    title: "Joomla manifest files are not exposed"
+    subtitle: "Manifest paths return 404."
+  warn:
+    title: "Joomla manifest reveals version at {{.URL}}"
+    subtitle: "Joomla {{.Version}} — targeting shortcut with CVE lookups."
+    why: |
+      `{{.URL}}` returned a Joomla manifest XML. Parsed version:
+      **{{.Version}}**. Joomla has a long CVE history; exact-version
+      disclosure makes targeted exploitation much faster.
+    fix: |
+      Block the manifest paths at the web layer:
+
+      `location ~* /(administrator/manifests/files/joomla\.xml|language/en-GB/en-GB\.xml)$ { deny all; return 404; }`.
+
+      Also block `/README.txt` and `/htaccess.txt` if present — same
+      disclosure class.
+
+      Verify: `curl -I {{.URL}}` returns 404 or 403.
+    ai_prompt: |
+      Goal: add a web-layer block for the Joomla manifest paths
+      (and `README.txt`/`htaccess.txt`).
+
+      Evidence:
+        URL: {{.URL}}
+        Version: {{.Version}}
+
+      Verify the finding first:
+        Find the web-server config (nginx/Apache) the project uses.
+
+      Fix:
+        Add a deny rule matching
+        `(administrator/manifests/files/joomla\.xml|language/en-GB/en-GB\.xml|README\.txt|htaccess\.txt)`.
+
+      Verify the fix:
+        $ curl -sI {{.URL}} | head -1
+        Returns 404 or 403.

@@ -1,0 +1,60 @@
+id: joomla.config-backup
+category: Stack hardening
+default_severity: critical
+states:
+  good:
+    severity: info
+    title: "No Joomla configuration.php backups publicly accessible"
+    subtitle: "{{.Candidates}} common backup paths probed; none returned config contents."
+  bad:
+    severity: critical
+    title: "Joomla configuration.php backup publicly downloadable"
+    subtitle: "{{.URL}} returns the contents of {{.Path}} — DB credentials and `$secret` in plaintext."
+    why: |
+      `{{.URL}}` returned what looks like Joomla's `configuration.php`.
+
+      Hits:
+      {{range .Hits}}      - `{{.URL}}` (HTTP {{.Status}}) — `{{.BodyPreview}}`
+      {{end}}
+
+      Inside: `$dbtype`/`$host`/`$user`/`$password` (DB creds — if
+      external connections allowed, attacker connects directly);
+      `$secret` (session signing key — attacker can forge sessions
+      for any user, including super-admins); `$tmp_path` /
+      `$log_path` (absolute server paths, useful for LFI/RFI).
+
+      Treat as compromise.
+    fix: |
+      1. **Treat as fully compromised.** Rotate the DB password
+         (update `$password` in `configuration.php`). Rotate
+         `$secret` (invalidates Joomla sessions — correct). Reset
+         every super-user account's password.
+      2. Delete every backup-shaped variant of `configuration.php`.
+      3. Web-layer block:
+         `location ~* /configuration\.(bak|swp|save|old|~)$ { deny all; return 404; }`
+         and `configuration\.php\.(bak|swp|save|old)$`.
+    ai_prompt: |
+      Goal: add web-server blocks for Joomla configuration backup
+      patterns.
+
+      Evidence:
+        URL: {{.URL}}
+        Path: {{.Path}}
+
+      Required (operator already did):
+        Deleted the backup files from the server, rotated DB
+        password and `$secret`, reset super-user passwords. Don't
+        generate or invent credentials in code.
+
+      Verify the finding first:
+        Find the web-server config (nginx/Apache). If managed host
+        (no editable web-server config), identify what knobs the
+        host exposes.
+
+      Fix:
+        Add the configuration backup deny rule to the web-server
+        config matching the project's host.
+
+      Verify the fix:
+        $ for ext in bak swp save old php.bak php.swp; do curl -o /dev/null -s -w "$ext %{http_code}\n" "https://{{.Host}}/configuration.$ext"; done
+        Every path returns 404 or 403.

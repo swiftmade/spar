@@ -1,0 +1,60 @@
+id: leak.slack-token
+category: Exposure
+default_severity: high
+states:
+  bad:
+    title: "Slack token in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}}."
+    why: |
+      Slack token in:
+
+          {{.BundleURL}}
+
+      Slack tokens by prefix:
+
+      - `xoxb-` (bot) — post messages, read/modify channels the bot
+        is in. Spam your workspace, exfiltrate, impersonate.
+      - `xoxa-`/`xoxp-` (app/user) — usually workspace-wide.
+      - `xoxs-` (signing secret) — verify Slack webhook calls;
+        exposure lets an attacker forge webhook events.
+
+      Matched value (redacted): `{{.Redacted}}`
+    fix: |
+      1. At https://api.slack.com/apps, find the app. Under "OAuth &
+         Permissions" (for `xoxb-`/`xoxp-`) or "Basic Information"
+         (for `xoxs-`), revoke or regenerate before this change ships.
+      2. On Enterprise Grid, audit the workspace audit log for the
+         last 14 days.
+      3. Move Slack API calls to a backend route. Add auth on the
+         route so visitors can't trigger arbitrary Slack calls.
+    ai_prompt: |
+      Goal: remove the leaked Slack token from the client bundle and
+      proxy Slack API calls through an auth-protected backend route.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Revoked/regenerated the token in the Slack app settings and
+        stored the replacement in server-side secrets. Don't generate,
+        invent, or place a token in code.
+
+      Verify the finding first:
+        Grep the repo for `xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`, `xoxs-`
+        and for the first chars of {{.Redacted}}. Check client-
+        exposed env vars (`VITE_*`, `NEXT_PUBLIC_*`, `PUBLIC_*`,
+        `REACT_APP_*`). If you can't find the source, stop and report.
+
+      Fix:
+        Remove every token reference from client-bundled files. Add a
+        backend route that calls the Slack API reading
+        `SLACK_BOT_TOKEN` from server-only env. Apply the project's
+        existing auth pattern to the route. Replace client-side
+        `@slack/web-api` or direct `slack.com/api/...` calls with
+        fetches to the new route. Remove `@slack/web-api` from
+        client-only files.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E 'xox[abprs]-'
+        Should return nothing.

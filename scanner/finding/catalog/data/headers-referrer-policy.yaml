@@ -1,0 +1,53 @@
+id: headers.referrer-policy
+category: Security headers
+default_severity: low
+states:
+  good:
+    severity: info
+    title: "Referrer-Policy header is set"
+    subtitle: "{{.Host}} controls how much URL info is sent when users click to other sites."
+    why: |
+      The `Referrer-Policy` header controls what's in the `Referer` header
+      when a user clicks a link from your site to another site. Without this,
+      the browser sends the full URL by default — including query parameters,
+      which might contain session tokens, search terms, or other sensitive
+      data.
+
+      Header value: `{{.HeaderValue}}`
+  bad:
+    title: "No Referrer-Policy header on your site"
+    subtitle: "Outbound clicks from {{.Host}} may leak the full URL — including query params — to the destination."
+    why: |
+      When a user clicks a link from your site, the browser sends a `Referer`
+      header to the destination — by default, that's the full URL the user
+      was on. If your URLs contain anything sensitive in the query string —
+      session tokens, reset tokens, internal user IDs, search queries — that
+      leaks to the destination site, every analytics service the destination
+      loads, and so on.
+
+      You probably want some referrer info to go through (it helps analytics
+      and breaks fewer integrations), but you don't want the *full URL*.
+    fix: |
+      `{{.Host}}` has no explicit Referrer-Policy. Copy the agent prompt below
+      into Cursor or Claude Code to add `strict-origin-when-cross-origin`.
+    ai_prompt: |
+      ## Observed stack
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}Find where this project sets response headers{{end}}
+
+      ## Goal
+      Add `Referrer-Policy: strict-origin-when-cross-origin` on all responses.
+
+      ## 1. Autonomous (do first)
+      Add alongside existing security headers:
+      {{if .HasVercel}}  - `vercel.json` / Next `headers()`{{end}}
+      {{if .HasNetlify}}  - `_headers`{{end}}
+      {{if .HasCloudflare}}  - Worker / Transform Rule{{end}}
+      {{if .HasNginx}}  - nginx `add_header Referrer-Policy`{{end}}
+      Use MCP/terminal.
+
+      ## 2. Manual (human only)
+      {{if .HasCloudflare}}https://dash.cloudflare.com/ → **Rules** → **Transform Rules**
+      {{end}}
+
+      ## 3. Verify
+        curl -sI https://{{.Host}}/ | grep -i referrer-policy

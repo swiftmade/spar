@@ -1,0 +1,68 @@
+id: sentry.source-maps-public
+category: Exposure
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "Sentry is configured AND source maps aren't publicly downloadable"
+    subtitle: "Source maps referenced by your bundles aren't reachable from the CDN."
+    why: |
+      Sentry is loaded in the bundle; the maps it references aren't
+      publicly reachable. The right state — Sentry has them
+      uploaded for unminified traces in the dashboard, but they're
+      not shipped to every visitor.
+  warn:
+    title: "Sentry detected + source maps publicly downloadable on {{.Host}}"
+    subtitle: "{{.MapURL}} is reachable ({{.SizeBytes}} bytes)."
+    why: |
+      Sentry SDK is in the bundle AND `{{.MapURL}}` returned a real
+      source map.
+
+      Two failure modes leading to this:
+
+      1. **Maps not uploaded to Sentry.** Dashboard shows minified
+         traces — defeating the main reason you pay for Sentry.
+      2. **Maps uploaded to Sentry AND shipped publicly.** Dashboard
+         is fine but original source, file paths, comments are
+         downloadable by anyone who saves the bundle and pulls the
+         matching `.map`.
+
+      Same fix either way: upload to Sentry during deploy, then
+      strip from the deploy artifact.
+
+      Bundle: `{{.BundleURL}}`
+    fix: |
+      Sentry is configured but source maps are still public at `{{.MapURL}}`.
+      Copy the agent prompt below into Cursor or Claude Code — it will wire
+      hidden sourcemaps + Sentry upload and strip maps from the deploy artifact.
+    ai_prompt: |
+      ## Observed stack
+      {{if .TechnologiesSummary}}{{.TechnologiesSummary}}{{else}}Identify bundler from package.json{{end}}
+
+      ## Goal
+      Upload source maps to Sentry during build; do not ship public `.map` files.
+
+      ## Evidence
+      - Bundle: {{.BundleURL}}
+      - Public map: {{.MapURL}} ({{.SizeBytes}} bytes)
+
+      ## 1. Autonomous (do first)
+      - Detect bundler and existing `@sentry/*` integration in the repo.
+      - Configure hidden sourcemaps + Sentry upload:
+        Vite: `build.sourcemap: "hidden"` + `sentryVitePlugin`
+        webpack: `devtool: "hidden-source-map"` + `sentryWebpackPlugin`
+        Next.js: `withSentryConfig(..., { hideSourceMaps: true })`
+        Fallback: `sentry-cli sourcemaps upload` then `find dist -name '*.map' -delete`
+      - Read `SENTRY_AUTH_TOKEN` / `SENTRY_DSN` from CI env or platform secrets
+        — never commit tokens. Ask the operator if tokens are missing.
+      - Implement and test build locally if possible.
+
+      ## 2. Manual (human only)
+      If `SENTRY_AUTH_TOKEN` is not in CI/platform secrets:
+      1. Open https://sentry.io/ → project → **Settings** → **Auth Tokens**
+      2. Create a token with `project:releases` and add it to CI secrets
+
+      ## 3. Verify
+        curl -sI {{.MapURL}}
+      Expect 404 after deploy. Trigger a test error — Sentry should show
+      unminified stack frames.

@@ -1,0 +1,59 @@
+id: leak.github-token
+category: Exposure
+default_severity: critical
+states:
+  bad:
+    title: "GitHub token in JavaScript shipped to visitors"
+    subtitle: "Found in {{.BundleURL}}."
+    why: |
+      GitHub personal access token / app token in:
+
+          {{.BundleURL}}
+
+      Depending on the token's scopes, an attacker can read private
+      repos, push code, open issues/PRs as you, delete branches, or
+      push commits that trigger your CI (and execute arbitrary
+      commands in your CI environment).
+
+      Matched value (redacted): `{{.Redacted}}`
+    fix: |
+      1. Revoke at https://github.com/settings/tokens (or the org's
+         PAT page) before this change ships.
+      2. Review GitHub's audit log (Settings → Security log) for
+         actions in the last 14 days.
+      3. Generate a replacement with the minimum scope needed. Prefer
+         fine-grained PATs or GitHub App installation tokens over
+         classic PATs.
+      4. Decide what the token was used for. Public reads with a
+         60/hr limit → unauthenticated calls (no token). Anything
+         else (higher rate limit, mutating actions) → backend proxy.
+    ai_prompt: |
+      Goal: remove the leaked GitHub token from the client bundle.
+      Either drop the auth entirely (if unauthenticated reads work) or
+      proxy GitHub API calls through a backend route.
+
+      Evidence:
+        Bundle: {{.BundleURL}}
+        Redacted: {{.Redacted}}
+
+      Required (operator already did):
+        Revoked the old token at github.com/settings/tokens and stored
+        a replacement (if needed) in server-side secrets. Don't
+        generate, invent, or place a token in code.
+
+      Verify the finding first:
+        Grep the repo for `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`,
+        `github_pat_` and for the first chars of {{.Redacted}}. Check
+        client-exposed env vars (`VITE_*`, `NEXT_PUBLIC_*`, `PUBLIC_*`,
+        `REACT_APP_*`). If you can't find the source, stop and report.
+
+      Fix:
+        Determine what the client was doing with the GitHub API. If
+        the calls work unauthenticated within rate limits, drop the
+        token entirely. Otherwise, add a backend route that calls the
+        GitHub API reading `GITHUB_TOKEN` from server-only env, and
+        replace client-side calls with fetches to that route.
+
+      Verify the fix:
+        $ curl -s {{.BundleURL}} | grep -E '(ghp|gho|ghu|ghs|ghr|github_pat)_'
+        Should return nothing.

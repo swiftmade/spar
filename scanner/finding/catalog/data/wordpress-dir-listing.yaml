@@ -1,0 +1,66 @@
+id: wordpress.dir-listing
+category: Stack hardening
+default_severity: medium
+states:
+  good:
+    severity: info
+    title: "WordPress content directories don't expose listings"
+    subtitle: "/wp-content/uploads/, /plugins/, /themes/ don't return HTML listings."
+  bad:
+    title: "A WordPress content directory returns a public file listing"
+    subtitle: "`{{.URL}}` shows a directory listing."
+    why: |
+      Directory autoindexing is on, returning HTML listings.
+
+      Why it matters:
+      - `/wp-content/plugins/` — worst case. Lists every installed
+        plugin by folder name → cross-reference WPScan vuln DB → CVE
+        shopping list.
+      - `/wp-content/themes/` — same problem in milder form.
+      - `/wp-content/uploads/` — typically less sensitive but leaks
+        unintended files (backups, draft PDFs).
+
+      Hits:
+
+      {{range .Hits}}      - `{{.URL}}` → sample: {{.Sample}}
+      {{end}}
+    fix: |
+      Turn off autoindexing at the web layer.
+
+      - nginx — remove `autoindex on;` from server / location blocks;
+        explicitly `autoindex off;` under
+        `location ~ ^/wp-content/`.
+      - Apache — remove `Options +Indexes` from the `<Directory>`
+        block, or override with `Options -Indexes` in the WP root's
+        `.htaccess`.
+      - Cheap fallback: drop an empty `index.html` into each
+        affected directory. Fragile (new subdirs don't inherit),
+        but works on hosts where you can't edit server config.
+
+      Verify: `curl -I {{.URL}}` returns 403 or 404 (depending on
+      web server); sibling content directories don't return
+      listings either.
+    ai_prompt: |
+      Goal: disable directory autoindexing on `/wp-content/` at the
+      web-server layer.
+
+      Evidence:
+      {{range .Hits}}      - {{.URL}}
+      {{end}}
+
+      Verify the finding first:
+        Find the nginx config or `.htaccess` the project uses for
+        the WP install. Look for `autoindex on;` or `Options +Indexes`
+        directives. If you can't find the relevant config, stop and
+        report.
+
+      Fix:
+        Remove `autoindex on;` (or explicitly `autoindex off;` under
+        `/wp-content/`) for nginx; add `Options -Indexes` to the WP
+        root's `.htaccess` for Apache.
+
+      Verify the fix:
+        $ curl -I {{.URL}}
+        Returns 403 or 404. Sibling `/wp-content/plugins/`,
+        `/wp-content/themes/`, `/wp-content/uploads/` also return
+        non-listing responses.

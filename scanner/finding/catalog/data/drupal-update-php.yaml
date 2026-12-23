@@ -1,0 +1,46 @@
+id: drupal.update-php
+category: Stack hardening
+default_severity: high
+states:
+  good:
+    severity: info
+    title: "Drupal /update.php requires authentication or is blocked"
+    subtitle: "The unauthenticated update screen isn't reachable."
+  bad:
+    title: "Drupal /update.php is reachable without authentication"
+    subtitle: "{{.URL}} returns the update screen — anonymous visitors can trigger update hooks."
+    why: |
+      `{{.URL}}` returned the Drupal DB-update screen with no auth.
+      Anonymous visitors can run `hook_update_N` implementations
+      across every installed module — mutates the DB in
+      module-specific ways and on some configs escalates to code
+      execution via custom update hooks.
+    fix: |
+      1. In `sites/default/settings.php`:
+         `$settings['update_free_access'] = FALSE;` (only users with
+         "administer software updates" can run updates). Some setups
+         flip this to `TRUE` during initial install and forget.
+      2. Web-layer block (defense in depth):
+         `location ~ /update\.php { deny all; return 404; }` unless
+         you actively need `/update.php` reachable for ops.
+    ai_prompt: |
+      Goal: ensure `$settings['update_free_access'] = FALSE` in
+      `settings.php` and add a web-layer block.
+
+      Evidence:
+        URL: {{.URL}}
+
+      Verify the finding first:
+        Find `sites/default/settings.php` (or the site-specific
+        settings file under `sites/*/settings.php`). Find the
+        web-server config.
+
+      Fix:
+        In `settings.php`, set
+        `$settings['update_free_access'] = FALSE;` (overwriting any
+        existing assignment). Add the `/update.php` deny rule to the
+        web-server config.
+
+      Verify the fix:
+        $ curl -sI {{.URL}} | head -1
+        Returns 302 (redirect to login), 403, or 404 — not 200.

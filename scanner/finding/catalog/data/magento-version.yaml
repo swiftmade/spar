@@ -1,0 +1,43 @@
+id: magento.version
+category: Stack hardening
+default_severity: low
+states:
+  good:
+    severity: info
+    title: "Magento /magento_version is not exposed"
+    subtitle: "Version-disclosure endpoint disabled."
+  warn:
+    title: "Magento version is publicly disclosed at /magento_version"
+    subtitle: "{{.URL}} returns 'Magento/{{.Version}}'."
+    why: |
+      `{{.URL}}` returned `Magento/{{.Version}}` ({{.BodyPreview}}).
+
+      The endpoint is intentional (Magento ships it for monitoring
+      tooling), but precise version disclosure is recon gift. Magento
+      has a long CVE history; knowing the exact version means knowing
+      which CVEs to try.
+    fix: |
+      Web-layer block:
+      `location = /magento_version { return 404; }`.
+      Also block `/static/version` — same disclosure class.
+
+      Verify: `curl -I {{.URL}}` returns 404.
+    ai_prompt: |
+      Goal: add a web-server block for `/magento_version` (and
+      `/static/version`).
+
+      Evidence:
+        URL: {{.URL}}
+        Version: {{.Version}}
+
+      Verify the finding first:
+        Find the Magento web-server config (nginx site /
+        `pub/.htaccess`).
+
+      Fix:
+        Add `location = /magento_version { return 404; }` and the
+        same for `/static/version`.
+
+      Verify the fix:
+        $ curl -sI {{.URL}} | head -1
+        Returns 404.

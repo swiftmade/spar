@@ -1,0 +1,43 @@
+id: drupal.changelog
+category: Stack hardening
+default_severity: low
+states:
+  good:
+    severity: info
+    title: "Drupal CHANGELOG.txt is not exposed"
+    subtitle: "Neither /CHANGELOG.txt nor /core/CHANGELOG.txt is reachable."
+  warn:
+    title: "Drupal CHANGELOG.txt is publicly accessible"
+    subtitle: "{{.URL}} is reachable{{if .Version}} and reveals Drupal {{.Version}}{{end}}."
+    why: |
+      `{{.URL}}` returns the default Drupal CHANGELOG, exposing the
+      exact core version (`{{.Version}}`). Combined with a CVE
+      lookup, that's a targeting shortcut for known vulnerabilities.
+    fix: |
+      - Delete `CHANGELOG.txt` and `core/CHANGELOG.txt`. Add to the
+        deploy script so it survives core updates.
+      - Web-layer:
+        `location ~* /(CHANGELOG|UPGRADE|INSTALL|MAINTAINERS|LICENSE|COPYRIGHT)\.txt$ { deny all; return 404; }`.
+        Block the same set for Apache via `<FilesMatch>`.
+    ai_prompt: |
+      Goal: delete the CHANGELOG files via deploy step and add a
+      web-layer block for the docs files.
+
+      Evidence:
+        URL: {{.URL}}
+        Version: {{.Version}}
+
+      Verify the finding first:
+        Find the deploy script / Dockerfile / CI workflow that runs
+        after `drush updb` or `composer update`. Find the web-server
+        config (nginx/Apache).
+
+      Fix:
+        Add an `rm -f $DRUPAL_ROOT/CHANGELOG.txt
+        $DRUPAL_ROOT/core/CHANGELOG.txt` step to the deploy script.
+        Add the `(CHANGELOG|UPGRADE|INSTALL|MAINTAINERS|LICENSE|COPYRIGHT)\.txt`
+        deny rule to the web-server config.
+
+      Verify the fix:
+        $ curl -sI {{.URL}} | head -1
+        Returns 404. Same for the other docs txt files.

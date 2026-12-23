@@ -23,6 +23,7 @@ import { HostsService } from './hosts/hosts.service.js';
 import { DomainsService } from './domains/domains.service.js';
 import { FindingsStore } from './scans/findings-store.js';
 import { IssuesService } from './scans/issues.service.js';
+import { OverviewController } from './scans/overview.controller.js';
 import { ProjectsController } from './scans/projects.controller.js';
 import { IntelService } from './scans/intel.service.js';
 import { ScanService } from './scans/scan.service.js';
@@ -48,7 +49,7 @@ export class AppModule {
     return {
       module: AppModule,
       imports: [CoreModule.forRoot(config), DbModule, ...web],
-      controllers: [HealthController, AuthController, SettingsController, GitHubController, AssetsController, ProjectsController, DomainsController, HostsController, AgentController],
+      controllers: [HealthController, AuthController, SettingsController, GitHubController, AssetsController, ProjectsController, OverviewController, DomainsController, HostsController, AgentController],
       providers: [
         AuthService,
         SettingsService,

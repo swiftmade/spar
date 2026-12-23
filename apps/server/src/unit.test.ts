@@ -105,3 +105,16 @@ describe('cvss3Score', () => {
     expect(cvss3Score('CVSS:3.1/AV:X/AC:L')).toBeNull();
   });
 });
+
+import { withoutPackagePrefix } from './scans/grouping.js';
+
+describe('withoutPackagePrefix', () => {
+  it('drops package names an advisory title repeats, and nothing else', () => {
+    expect(withoutPackagePrefix('dpkg: dpkg: Arbitrary file modification', 'dpkg')).toBe('Arbitrary file modification');
+    expect(withoutPackagePrefix('shadow-utils: shadow-utils: LPE via AccountsService', 'shadow')).toBe('LPE via AccountsService');
+    expect(withoutPackagePrefix('glibc: static setuid binary', 'glibc', ['libc6', 'libc-bin'])).toBe('static setuid binary');
+    expect(withoutPackagePrefix('Command Injection in lodash', 'lodash')).toBe('Command Injection in lodash');
+    expect(withoutPackagePrefix('openssl: Timing side channel', 'lodash')).toBe('openssl: Timing side channel');
+    expect(withoutPackagePrefix('lodash:', 'lodash')).toBe('lodash:');
+  });
+});

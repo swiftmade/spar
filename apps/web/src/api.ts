@@ -32,20 +32,22 @@ export interface AssetSummary {
   lastScanAt: string | null;
   repository: Pick<Repo, 'setupStatus' | 'setupPrUrl' | 'setupError' | 'active'> | null;
   domain: { verified: boolean; lastError: string | null } | null;
-  host: { reporting: boolean } | null;
+  host: { reporting: boolean; stale: boolean } | null;
 }
 
 export interface ProjectSummary {
   id: number;
   name: string;
   openIssues: SeverityCounts;
+  /** Has an open issue that is exploited in the wild. */
+  exploited: boolean;
   assets: AssetSummary[];
 }
 
 export interface ProjectsPage {
   total: SeverityCounts;
   projects: ProjectSummary[];
-  unassigned: { openIssues: SeverityCounts; assets: AssetSummary[] };
+  unassigned: { openIssues: SeverityCounts; exploited: boolean; assets: AssetSummary[] };
 }
 
 export interface Finding {
@@ -88,6 +90,9 @@ export interface Finding {
 export interface Issue {
   key: string;
   asset: { id: number; name: string; type: AssetType };
+  projects: Array<{ id: number; name: string }>;
+  /** Appeared in the last week, and not merely with its asset's first scan. */
+  isNew: boolean;
   kind: Finding['kind'];
   severity: Severity;
   title: string;
@@ -101,9 +106,29 @@ export interface Issue {
   findings: Finding[];
 }
 
+/** One thing to do that clears issues on any number of assets: an upgrade, a setting, a key to rotate. */
+export interface Fix {
+  key: string;
+  title: string;
+  severity: Severity;
+  knownExploited: boolean;
+  assets: Issue['asset'][];
+  projects: Array<{ id: number; name: string }>;
+  /** The issues it clears, as `${asset.id}:${issue.key}`. */
+  issues: string[];
+}
+
+export interface Overview {
+  /** Fixes for critical issues and those exploited in the wild: how many, and the first few. */
+  urgent: { count: number; fixes: Array<Omit<Fix, 'issues'> & { issueCount: number }> };
+  open: number;
+  week: { new: number; fixed: number };
+  alerts: { configured: boolean; declined: boolean; lastError: string | null };
+}
+
 export interface AssetPage {
   asset: { id: number; type: AssetType; name: string; projects: Array<{ id: number; name: string }> };
-  repository: { id: number; fullName: string; defaultBranch: string; setupStatus: SetupStatus; setupPrUrl: string | null; active: boolean } | null;
+  repository: { id: number; fullName: string; defaultBranch: string; setupStatus: SetupStatus; setupPrUrl: string | null; setupError: string | null; active: boolean } | null;
   domain: {
     hostname: string;
     verified: boolean;
@@ -206,7 +231,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
-export type ProjectRef = number | 'unassigned';
+/** A project, the assets in none, or every asset (the issue queue). */
+export type ProjectRef = number | 'unassigned' | 'all';
 
 export const api = {
   session: () => call<Session>('GET', '/api/session'),
@@ -221,7 +247,8 @@ export const api = {
   addToProject: (projectId: number, assetId: number) => call('PUT', `/api/projects/${projectId}/assets/${assetId}`),
   removeFromProject: (projectId: number, assetId: number) => call('DELETE', `/api/projects/${projectId}/assets/${assetId}`),
   projectIssues: (project: ProjectRef, status: FindingStatus) =>
-    call<{ project: { id: number; name: string } | null; issues: Issue[] }>('GET', `/api/projects/${project}/issues?status=${status}`),
+    call<{ project: { id: number; name: string } | null; issues: Issue[]; fixes: Fix[] }>('GET', `/api/projects/${project}/issues?status=${status}`),
+  overview: () => call<Overview>('GET', '/api/overview'),
 
   asset: (id: number, status: FindingStatus) => call<AssetPage>('GET', `/api/assets/${id}?status=${status}`),
   scanAsset: (id: number) => call('POST', `/api/assets/${id}/scan`),
@@ -248,6 +275,7 @@ export const api = {
 
   settings: () => call<{ claudeKey: ClaudeKeyStatus; alerts: AlertsStatus }>('GET', '/api/settings'),
   setAlertWebhook: (url: string) => call('PUT', '/api/settings/alert-webhook', { url }),
+  declineAlerts: () => call('POST', '/api/settings/alert-webhook/decline'),
   removeAlertWebhook: () => call('DELETE', '/api/settings/alert-webhook'),
   testAlertWebhook: () => call('POST', '/api/settings/alert-webhook/test'),
   setClaudeKey: (key: string) => call<{ claudeKey: ClaudeKeyStatus }>('PUT', '/api/settings/claude-key', { key }),

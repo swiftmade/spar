@@ -118,7 +118,7 @@ describe('hosts', () => {
       'high Redis accepts connections from the network on port 6379',
       'high Root can log in over SSH with a password',
       'high Ubuntu 20.04.6 LTS no longer gets security updates',
-      'medium glibc 2.31-0ubuntu9.17: glibc: static setuid binary dlopen may incorrectly search LD_LIBRARY_PATH',
+      'medium glibc 2.31-0ubuntu9.17: static setuid binary dlopen may incorrectly search LD_LIBRARY_PATH',
       'medium node on port 3000 can be reached without going through the web server',
       'medium node serving port 3000 runs as root',
       'medium Node.js 18.1.0 is behind on fixes: 18.20.4 is out',
@@ -190,7 +190,7 @@ describe('hosts', () => {
     }).expect(202);
     const open = await issues();
     expect(open).toContain('high Ubuntu 20.04.6 LTS no longer gets security updates'); // EOL data missing: unchanged
-    expect(open).toContain('medium glibc 2.31-0ubuntu9.17: glibc: static setuid binary dlopen may incorrectly search LD_LIBRARY_PATH'); // trivy missing
+    expect(open).toContain('medium glibc 2.31-0ubuntu9.17: static setuid binary dlopen may incorrectly search LD_LIBRARY_PATH'); // trivy missing
   });
 
   it('sends the maintenance window back with each report, once one is set', async () => {

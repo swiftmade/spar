@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, inArray, isNull, or, type SQL } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNull, or, type SQL } from 'drizzle-orm';
 import { DB, type Db } from '../db/db.module.js';
-import { assetProjects, assets, type Finding, findings, type FindingStatus, type Severity } from '../db/schema.js';
+import { assetProjects, assets, assetSources, type Finding, findings, type FindingStatus, projects, type Severity, vulnerabilityIntel } from '../db/schema.js';
 import { countIssues, describeIssue, SEVERITY_RANK } from './grouping.js';
 import { IntelService } from './intel.service.js';
 
@@ -12,8 +12,12 @@ import { IntelService } from './intel.service.js';
  */
 export type IssueScope = { asset: number } | { assets: number[] };
 
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** "Unassigned": assets in no project. */
 export const UNASSIGNED = 'unassigned';
+/** Every asset: the issue queue spar opens on. */
+export const ALL = 'all';
 
 @Injectable()
 export class IssuesService {
@@ -40,12 +44,16 @@ export class IssuesService {
       .where(and(this.where(scope), eq(findings.status, status)))
       .all();
     const intel = this.intel.lookup([...new Set(rows.map((r) => r.finding.vulnerabilityId).filter((v): v is string => !!v))]);
+    const projectsOf = this.projectsByAsset();
+    const isNews = this.newsSince(Date.now() - WEEK_MS);
     const items = rows
       .map(({ finding, assetName, assetType }) => {
         const i = finding.vulnerabilityId ? intel.get(finding.vulnerabilityId) : undefined;
         return {
           ...present(finding),
           asset: { id: finding.assetId, name: assetName, type: assetType },
+          projects: projectsOf.get(finding.attributedAssetId ?? finding.assetId) ?? [],
+          isNew: isNews(finding),
           knownExploited: i?.knownExploited ?? false,
           epss: i?.epss ?? null,
         };
@@ -65,6 +73,10 @@ export class IssuesService {
       return {
         key: first.issueKey, // what Ignore and Reopen take, together with the asset id
         asset: first.asset,
+        /** The projects it counts in: those of the app it is attributed to, else of its asset. */
+        projects: first.projects,
+        /** Appeared in the last week, and not merely with its asset's first scan. */
+        isNew: group.every((f) => f.isNew),
         kind: first.kind,
         severity,
         title,
@@ -74,14 +86,48 @@ export class IssuesService {
         knownExploited: group.some((f) => f.knownExploited),
         epss: scores.length ? Math.max(...scores) : null,
         upgradeTo,
-        findings: group,
+        findings: group.map(({ projects: _, isNew: __, ...f }) => f),
       };
     });
   }
 
+  /** Issues fixed in the last week: every finding of theirs gone, none still open. */
+  fixedThisWeek(): number {
+    const ref = (f: { assetId: number; issueKey: string }) => `${f.assetId}:${f.issueKey}`;
+    const columns = { assetId: findings.assetId, issueKey: findings.issueKey };
+    const open = new Set(this.db.selectDistinct(columns).from(findings).where(eq(findings.status, 'open')).all().map(ref));
+    return this.db
+      .selectDistinct(columns)
+      .from(findings)
+      .where(and(eq(findings.status, 'fixed'), gte(findings.fixedAt, new Date(Date.now() - WEEK_MS))))
+      .all()
+      .filter((f) => !open.has(ref(f))).length;
+  }
+
+  private projectsByAsset() {
+    const rows = this.db
+      .select({ assetId: assetProjects.assetId, id: projects.id, name: projects.name })
+      .from(assetProjects)
+      .innerJoin(projects, eq(projects.id, assetProjects.projectId))
+      .all();
+    return new Map([...Map.groupBy(rows, (r) => r.assetId)].map(([asset, list]) => [asset, list.map(({ id, name }) => ({ id, name }))]));
+  }
+
+  /**
+   * Whether a finding appeared since `since` as news. What a source finds on its first run on an asset was
+   * there before spar looked, so adding a repository does not read as a bad week (as in FindingsStore.apply).
+   */
+  private newsSince(since: number): (f: Finding) => boolean {
+    const first = new Map(this.db.select().from(assetSources).all().map((s) => [`${s.assetId}:${s.source}`, s.firstCompletedAt.getTime()]));
+    return (f) => {
+      const baseline = first.get(`${f.assetId}:${f.tool}`);
+      return baseline !== undefined && f.firstSeenAt.getTime() > baseline && f.firstSeenAt.getTime() >= since;
+    };
+  }
+
   /**
    * Open issues by severity for every project, for unassigned assets, and for the whole organization (each
-   * issue once). One query over a few columns, grouped in memory.
+   * issue once), and which projects have something exploited in the wild. One query over a few columns, grouped in memory.
    */
   summary() {
     const membership = Map.groupBy(this.db.select().from(assetProjects).all(), (m) => m.assetId);
@@ -91,8 +137,10 @@ export class IssuesService {
         attributedAssetId: findings.attributedAssetId,
         issueKey: findings.issueKey,
         severity: findings.severity,
+        knownExploited: vulnerabilityIntel.knownExploited,
       })
       .from(findings)
+      .leftJoin(vulnerabilityIntel, eq(vulnerabilityIntel.id, findings.vulnerabilityId))
       .where(eq(findings.status, 'open'))
       .all()
       .map((f) => ({ ...f, issueKey: `${f.assetId}:${f.issueKey}` }));
@@ -107,12 +155,14 @@ export class IssuesService {
     return {
       total: countIssues(open),
       perProject: new Map([...byProject].map(([p, rows]) => [p, countIssues(rows)])),
+      exploitedProjects: new Set([...byProject].filter(([, rows]) => rows.some((f) => f.knownExploited)).map(([p]) => p)),
       perAsset: new Map([...byAsset].map(([a, rows]) => [a, countIssues(rows)])),
     };
   }
 
   /** The asset ids a project's issue list covers; for "unassigned", the assets in no project. */
-  scopeOf(project: number | typeof UNASSIGNED): number[] {
+  scopeOf(project: number | typeof UNASSIGNED | typeof ALL): number[] {
+    if (project === ALL) return this.db.select({ id: assets.id }).from(assets).all().map((a) => a.id);
     if (project !== UNASSIGNED) {
       return this.db.select({ id: assetProjects.assetId }).from(assetProjects).where(eq(assetProjects.projectId, project)).all().map((r) => r.id);
     }

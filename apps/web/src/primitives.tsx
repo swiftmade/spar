@@ -1,0 +1,212 @@
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import type { AssetType, Severity, SeverityCounts } from './api';
+import type { Health } from './health';
+
+export const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
+
+export const ASSET_LABEL: Record<AssetType, string> = {
+  repository: 'Repository',
+  domain: 'Domain',
+  host: 'Server',
+  image: 'Image',
+  cloud_account: 'Cloud account',
+};
+
+export function AssetIcon({ type, size = 16 }: { type: AssetType; size?: number }) {
+  const paths: Record<AssetType, string> = {
+    repository: 'M6 3h9l3 3v15H6z M9 8h6 M9 12h6 M9 16h4',
+    domain: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M3 12h18 M12 3c3 3 3 15 0 18 M12 3c-3 3-3 15 0 18',
+    host: 'M4 5h16v5H4z M4 14h16v5H4z M7 7.5h1 M7 16.5h1',
+    image: 'M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5',
+    cloud_account: 'M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z',
+  };
+  return (
+    <svg className="asset-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-label={ASSET_LABEL[type]}>
+      <path d={paths[type]} />
+    </svg>
+  );
+}
+
+export const Sev = ({ severity }: { severity: Severity }) => <span className={`sev sev-${severity}`}>{severity}</span>;
+
+/** Open issues by severity, as a compact line of counts. Nothing open says so. */
+export function Counts({ counts, empty = 'Nothing open' }: { counts: SeverityCounts; empty?: string }) {
+  const present = SEVERITIES.filter((s) => counts[s]);
+  if (present.length === 0) return <span className="counts none">{empty}</span>;
+  return (
+    <span className="counts">
+      {present.map((s) => (
+        <span key={s} className={`count sev-text-${s}`}>
+          <b>{counts[s]}</b> {s}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+export const total = (c: SeverityCounts) => Object.values(c).reduce((a, b) => a + (b ?? 0), 0);
+
+/** The one way an asset's state is shown. */
+export function Status({ health, compact = false }: { health: Health; compact?: boolean }) {
+  return (
+    <span className={`status status-${health.state}`} title={health.detail ?? undefined}>
+      <span className="dot" />
+      <span className="status-label">{health.label}</span>
+      {!compact && health.detail && <span className="status-detail">{health.detail}</span>}
+    </span>
+  );
+}
+
+export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: Array<{ id: T; label: ReactNode; attention?: boolean }>; value: T; onChange: (t: T) => void }) {
+  return (
+    <div className="tabs" role="tablist">
+      {tabs.map((t) => (
+        <button key={t.id} role="tab" aria-selected={t.id === value} className={t.id === value ? 'tab on' : 'tab'} onClick={() => onChange(t.id)}>
+          {t.label}
+          {t.attention && <span className="attention" aria-label="needs attention" />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [onClose]);
+  return (
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-label={title}>
+        <header className="dialog-head">
+          <h2>{title}</h2>
+          <button className="icon-button" aria-label="Close" onClick={onClose}>
+            ×
+          </button>
+        </header>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** A small menu behind "⋯", for the actions a page needs rarely (rename, remove). */
+export function Menu({ items }: { items: Array<{ label: string; onSelect: () => void; danger?: boolean; disabled?: boolean }> }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [open]);
+  return (
+    <div className="menu" ref={ref}>
+      <button className="icon-button" aria-label="More actions" aria-expanded={open} onClick={() => setOpen(!open)}>
+        ⋯
+      </button>
+      {open && (
+        <div className="menu-items" role="menu">
+          {items.map((i) => (
+            <button
+              key={i.label}
+              role="menuitem"
+              className={i.danger ? 'danger' : undefined}
+              disabled={i.disabled}
+              onClick={() => {
+                setOpen(false);
+                i.onSelect();
+              }}
+            >
+              {i.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Copy({ value, display }: { value: string; display?: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <span className="copy">
+      <code>{display ?? value}</code>
+      <button
+        className="ghost small"
+        onClick={() =>
+          void navigator.clipboard.writeText(value).then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          })
+        }
+      >
+        {copied ? 'Copied' : 'Copy'}
+      </button>
+    </span>
+  );
+}
+
+/** A section of a page: a heading, an optional line under it, and rows or content. */
+export function Section({ title, hint, action, children }: { title: string; hint?: ReactNode; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="section">
+      <header className="section-head">
+        <div>
+          <h3>{title}</h3>
+          {hint && <p className="hint">{hint}</p>}
+        </div>
+        {action}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+/** A label and its value, in a definition list. */
+export const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
+  <>
+    <dt>{label}</dt>
+    <dd>{children}</dd>
+  </>
+);
+
+/**
+ * The little Markdown the domain scanner's copy uses: paragraphs (hard-wrapped lines joined), list lines,
+ * `code` and **bold**. Rendered as React elements, never as HTML.
+ */
+export function Prose({ text }: { text: string }) {
+  return (
+    <div className="prose">
+      {text
+        .trim()
+        .split(/\n{2,}/)
+        .map((para, i) => {
+          const lines = para.split('\n');
+          const list = lines.every((l) => /^\s*(?:[-*]|\d+\.)\s/.test(l));
+          return list ? (
+            <ul key={i}>
+              {lines.map((l, j) => (
+                <li key={j}>{inline(l.replace(/^\s*(?:[-*]|\d+\.)\s+/, ''))}</li>
+              ))}
+            </ul>
+          ) : (
+            <p key={i}>{inline(lines.join(' '))}</p>
+          );
+        })}
+    </div>
+  );
+}
+
+export function inline(text: string): ReactNode[] {
+  return text.split(/(`[^`]+`|\*\*[^*]+\*\*)/).map((part, i) =>
+    part.startsWith('`') && part.endsWith('`') && part.length > 1 ? (
+      <code key={i}>{part.slice(1, -1)}</code>
+    ) : part.startsWith('**') && part.endsWith('**') && part.length > 3 ? (
+      <strong key={i}>{part.slice(2, -2)}</strong>
+    ) : (
+      part
+    ),
+  );
+}

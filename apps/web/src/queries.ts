@@ -18,6 +18,8 @@ export const queryClient = new QueryClient({
 export const keys = {
   session: ['session'] as const,
   projects: ['projects'] as const,
+  /** Under projects, so whatever changes findings refreshes it. */
+  overview: ['projects', 'overview'] as const,
   projectIssues: (project: ProjectRef, status: FindingStatus) => ['projects', project, 'issues', status] as const,
   asset: (id: number, status: FindingStatus) => ['assets', id, status] as const,
   github: ['github'] as const,
@@ -33,6 +35,8 @@ export const useProjects = (refetchInterval?: Interval<Awaited<ReturnType<typeof
 
 export const useProjectIssues = (project: ProjectRef, status: FindingStatus) =>
   useQuery({ queryKey: keys.projectIssues(project, status), queryFn: () => api.projectIssues(project, status) });
+
+export const useOverview = () => useQuery({ queryKey: keys.overview, queryFn: api.overview });
 
 export const useAsset = (id: number, status: FindingStatus) =>
   useQuery({ queryKey: keys.asset(id, status), queryFn: () => api.asset(id, status) });
@@ -57,7 +61,7 @@ export function useAction<TArgs = void, TResult = unknown>(
       const groups: Record<typeof invalidate, ReadonlyArray<readonly string[]>> = {
         findings: [keys.projects, ['assets']],
         github: [keys.github, keys.projects, ['assets']],
-        settings: [keys.settings],
+        settings: [keys.settings, keys.overview],
         session: [keys.session],
       };
       await Promise.all(groups[invalidate].map((queryKey) => client.invalidateQueries({ queryKey })));

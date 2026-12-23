@@ -656,6 +656,17 @@ describe('M2: scans in CI, collected by spar', () => {
       expect(sum(page.total)).toBeLessThan(perProject.reduce((a: number, b: number) => a + b, 0));
     });
 
+    it('lists every asset’s issues in one queue, whatever their projects', async () => {
+      const all = (await issuesIn('all' as unknown as number)).length;
+      const page = await projectsPage();
+      const perAsset = [...page.unassigned.assets, ...page.projects.flatMap((p: { assets: unknown[] }) => p.assets)] as Array<{ id: number }>;
+      const distinct = [...new Set(perAsset.map((a) => a.id))];
+      let sum = 0;
+      for (const id of distinct) sum += (await agent.get(`/api/assets/${id}`).expect(200)).body.issues.length;
+      expect(all).toBe(sum);
+      expect(all).toBeGreaterThan(0);
+    });
+
     it('keeps assets when a project is deleted; those in no other project become unassigned', async () => {
       await agent.patch(`/api/projects/${blog}`).send({ name: 'Blog & docs' }).expect(200);
       await agent.delete(`/api/projects/${shop}`).send({}).expect(204);

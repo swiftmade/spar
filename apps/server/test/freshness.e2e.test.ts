@@ -68,6 +68,8 @@ describe('advisories and alerts', () => {
   const open = async () =>
     ((await agent.get(`/api/assets/${assetId}`).expect(200)).body.issues as Array<{ key: string; title: string; severity: string; findings: Array<{ ruleId: string; tool: string; details: Record<string, unknown> }> }>);
 
+  const overview = async () => (await agent.get('/api/overview').expect(200)).body;
+
   beforeAll(async () => {
     await gh.start();
     gh.kev = [];
@@ -141,6 +143,13 @@ describe('advisories and alerts', () => {
 
   it('sends nothing for the first scan: it is the baseline', async () => {
     expect(gh.alerts).toEqual([]);
+    // Nor does the overview call it news, or urgent.
+    expect(await overview()).toEqual({
+      urgent: { count: 0, fixes: [] },
+      open: 2,
+      week: { new: 0, fixed: 0 },
+      alerts: { configured: true, declined: false, lastError: null },
+    });
   });
 
   it('alerts once when a new critical advisory affects a package between scans', async () => {
@@ -152,6 +161,10 @@ describe('advisories and alerts', () => {
     expect(gh.alerts[0]).toMatch(/\*critical\* — lodash 4\.17\.20: 2 known vulnerabilities — acme\/api — <https:\/\/spar\.example\.com\/#\/assets\/\d+\|open in spar>/);
     await freshness.run();
     expect(gh.alerts).toHaveLength(1);
+    const { urgent } = await overview();
+    expect(urgent.count).toBe(1);
+    expect(urgent.fixes[0]).toMatchObject({ title: 'Upgrade lodash to 9.9.9', severity: 'critical', knownExploited: false, issueCount: 1, assets: [{ name: 'acme/api' }] });
+    expect((await agent.get('/api/projects')).body.unassigned.exploited).toBe(false);
   });
 
   it('alerts when CISA adds a known vulnerability to its exploited list, but not for an ignored issue', async () => {
@@ -163,6 +176,8 @@ describe('advisories and alerts', () => {
     expect(gh.alerts).toHaveLength(2);
     expect(gh.alerts[1]).toContain('*exploited in the wild* — lodash');
     expect(gh.alerts[1]).not.toContain('requests');
+    expect((await agent.get('/api/projects')).body.unassigned.exploited).toBe(true);
+    expect((await overview()).urgent.fixes[0]).toMatchObject({ title: 'Upgrade lodash to 9.9.9', knownExploited: true });
   });
 
   it('retries an alert the webhook refused, on the next run', async () => {
@@ -194,5 +209,7 @@ describe('advisories and alerts', () => {
     upgraded.inventory = upgraded.inventory!.map((p) => (p.name === 'lodash' ? { ...p, version: '9.9.9' } : p));
     await ingest(upgraded);
     expect((await open()).some((i) => i.title.startsWith('lodash'))).toBe(false);
+    expect(await overview()).toMatchObject({ urgent: { count: 0 }, week: { fixed: 1 } });
+    expect((await agent.get('/api/projects')).body.unassigned.exploited).toBe(false);
   });
 });

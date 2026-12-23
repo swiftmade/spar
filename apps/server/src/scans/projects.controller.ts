@@ -4,11 +4,12 @@ import { z } from 'zod';
 import { DB, type Db } from '../db/db.module.js';
 import { assetProjects, assets, domains, hosts, FINDING_STATUSES, projects, repositories, scanRuns } from '../db/schema.js';
 import { parseBody } from '../validation.js';
-import { IssuesService, UNASSIGNED } from './issues.service.js';
+import { groupFixes } from './fixes.js';
+import { IssuesService, ALL, UNASSIGNED } from './issues.service.js';
 
 const projectBody = z.object({ name: z.string().trim().min(1, 'Give the project a name').max(80) });
 const statusQuery = z.enum(FINDING_STATUSES).catch('open');
-const projectParam = z.union([z.literal(UNASSIGNED), z.coerce.number().int().positive()]);
+const projectParam = z.union([z.literal(UNASSIGNED), z.literal(ALL), z.coerce.number().int().positive()]);
 
 /** Projects: what teams care about, and the assets behind each. An asset can be in several projects, or none. */
 @Controller('api/projects')
@@ -21,7 +22,7 @@ export class ProjectsController {
   /** Everything the dashboard needs: each project with its assets and open issues, plus unassigned assets. */
   @Get()
   list() {
-    const { total, perProject, perAsset } = this.issues.summary();
+    const { total, perProject, perAsset, exploitedProjects } = this.issues.summary();
     const repoByAsset = new Map(
       this.db
         .select({
@@ -82,9 +83,10 @@ export class ProjectsController {
           id: p.id,
           name: p.name,
           openIssues: perProject.get(p.id) ?? {},
+          exploited: exploitedProjects.has(p.id),
           assets: (membership.get(p.id) ?? []).map((m) => byId.get(m.assetId)!).sort((a, b) => a.name.localeCompare(b.name)),
         })),
-      unassigned: { openIssues: perProject.get(UNASSIGNED) ?? {}, assets: assetRows.filter((a) => !assigned.has(a.id)) },
+      unassigned: { openIssues: perProject.get(UNASSIGNED) ?? {}, exploited: exploitedProjects.has(UNASSIGNED), assets: assetRows.filter((a) => !assigned.has(a.id)) },
     };
   }
 
@@ -132,13 +134,11 @@ export class ProjectsController {
   projectIssues(@Param('id') id: string, @Query('status') status: string | undefined) {
     const parsed = projectParam.safeParse(id);
     if (!parsed.success) throw new NotFoundException();
-    const project =
-      parsed.data === UNASSIGNED ? null : this.db.select({ id: projects.id, name: projects.name }).from(projects).where(eq(projects.id, parsed.data)).get();
-    if (parsed.data !== UNASSIGNED && !project) throw new NotFoundException();
-    return {
-      project: project ?? null,
-      issues: this.issues.list({ assets: this.issues.scopeOf(parsed.data) }, statusQuery.parse(status)),
-    };
+    const scope = parsed.data;
+    const project = typeof scope === 'number' ? this.db.select({ id: projects.id, name: projects.name }).from(projects).where(eq(projects.id, scope)).get() : null;
+    if (typeof scope === 'number' && !project) throw new NotFoundException();
+    const issues = this.issues.list({ assets: this.issues.scopeOf(scope) }, statusQuery.parse(status));
+    return { project: project ?? null, issues, fixes: groupFixes(issues) };
   }
 
   private unique<T>(write: () => T): T {

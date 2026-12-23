@@ -43,6 +43,7 @@ export class AssetsController {
         defaultBranch: repositories.defaultBranch,
         setupStatus: repositories.setupStatus,
         setupPrUrl: repositories.setupPrUrl,
+        setupError: repositories.setupError,
         active: repositories.active,
       })
       .from(repositories)

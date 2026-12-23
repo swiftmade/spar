@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>spar. Security shouldn’t be expensive.</title>
+<meta name="description" content="spar connects free security tools like trivy, opengrep and gitleaks and gives you one list of what to fix, across your repositories, domains and servers. Open source and self-hosted.">
+<meta name="theme-color" content="#e2e5de">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke-width='3.4' stroke-linecap='round'%3E%3Crect width='24' height='24' rx='4' fill='%2314170f' stroke='none'/%3E%3Cpath d='M5 18 13 6' stroke='%23e2e5de'/%3E%3Cpath d='M11 18l8-12' stroke='%23d7ff3c'/%3E%3C/svg%3E">
+<style>
+/* A boxing night, printed: black and red ink on newsprint. Built by site/build.py, which embeds the font and the
+   objects (modelled and printed in site/src/objects.html), so the page is one file. */
+@font-face { font-family: Archivo; font-weight: 100 900; font-stretch: 62% 125%; font-display: block; src: url(archivo.woff2) format('woff2'); }
+:root {
+  --paper: #e2e5de; --canvas: #f0f1eb; --ink: #14170f; --red: #c0142f; --lime: #d7ff3c;
+  --pad: clamp(16px, 2.6vw, 44px);
+  font: 500 clamp(18px, 1.35vw, 22px)/1.45 Archivo, 'Arial Narrow', Arial, sans-serif;
+  color: var(--ink); background: var(--paper); accent-color: var(--red);
+}
+::selection { background: var(--red); color: #fff; }
+* { box-sizing: border-box; }
+body, h1, h2, h3, p, ul, pre { margin: 0; }
+html, body { overflow-x: clip; }
+ul { list-style: none; padding: 0; }
+img { display: block; max-width: 100%; height: auto; }
+a { color: inherit; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+a:hover { color: var(--red); }
+:focus-visible { outline: 4px solid var(--red); outline-offset: 4px; }
+.sheet { padding-inline: var(--pad); }
+h1, h2, .name { font-weight: 900; text-transform: uppercase; letter-spacing: -.012em; line-height: .84; text-wrap: balance; }
+h2 { font-size: clamp(38px, 6vw, 96px); font-stretch: 76%; line-height: .92; }
+p { max-width: 34em; text-wrap: pretty; }
+p + p { margin-top: .9em; }
+
+.top { display: flex; justify-content: space-between; align-items: center; padding-block: 15px 13px; border-bottom: 6px solid; font-weight: 700; }
+.top b { display: inline-flex; align-items: center; gap: 9px; font-weight: 900; font-stretch: 118%; font-size: 1.15em; letter-spacing: -.02em; }
+
+/* ---- The punch ---- */
+.hero { position: relative; }
+h1 { container-type: inline-size; padding-block: 2.6vw 2.4vw; display: grid; gap: 1.9cqw; line-height: .76; }
+h1 > span { display: block; white-space: nowrap; font-size: calc(var(--k) * 1cqw); font-stretch: var(--w); }
+h1 i { display: inline-block; font-style: normal; transform: translate(var(--x, 0), var(--y, 0)) rotate(var(--r, 0deg)); }
+.glove { position: absolute; z-index: 2; left: 61.5%; width: 47%; bottom: 0; max-width: none; pointer-events: none; }
+.stage { position: relative; }
+.crack { position: absolute; z-index: 1; left: 55%; bottom: -1.2vw; width: 13vw; overflow: visible; }
+.say { display: grid; grid-template-columns: 1.5fr auto; gap: 20px 5vw; align-items: center; padding-block: 22px clamp(40px, 5vw, 72px); border-top: 6px solid; }
+.say p { font-size: clamp(20px, 2vw, 31px); line-height: 1.22; font-weight: 700; letter-spacing: -.012em; max-width: 31em; }
+.button { display: inline-block; padding: 20px 28px 19px; background: var(--lime); color: var(--ink); border: 4px solid var(--ink); font-weight: 900; font-stretch: 112%; font-size: clamp(18px, 1.6vw, 25px); line-height: 1; text-transform: uppercase; text-decoration: none; white-space: nowrap; }
+.button:hover { background: var(--ink); color: var(--lime); }
+@media (prefers-reduced-motion: no-preference) {
+  .glove { animation: punch .62s cubic-bezier(.5, 0, .2, 1) both; }
+  h1 i { animation: knocked .5s .34s cubic-bezier(.16, 1.5, .4, 1) both; }
+  .crack { animation: flash .3s .34s both; }
+  .stage { animation: jolt .3s .34s cubic-bezier(.3, 0, .3, 1); }
+}
+@keyframes punch { 0% { transform: translateX(62vw) rotate(5deg); } 56% { transform: translateX(-1.8vw); } 100% { transform: none; } }
+@keyframes knocked { from { transform: none; } }
+@keyframes flash { from { opacity: 0; transform: scale(.3); } }
+@keyframes jolt { 30% { transform: translate(-7px, 3px); } 65% { transform: translate(4px, -2px); } }
+
+/* ---- The corner: the canvas is the floor the list stands on ---- */
+.corner { position: relative; }
+.corner .intro { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 5vw; padding-top: clamp(40px, 6vw, 96px); }
+.ring { width: 100%; margin-top: clamp(-150px, -7vw, -20px); position: relative; }
+.floor { background: var(--canvas); margin-top: -1px; padding-block: 8px clamp(48px, 6vw, 96px); }
+.names li { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: center; gap: 8px 5vw; padding-block: 1.55vw; border-top: 4px solid; }
+.name { font-size: var(--s); font-stretch: var(--w); line-height: .76; white-space: nowrap; }
+.ours .name { color: var(--red); }
+
+.rope { height: clamp(24px, 2.7vw, 40px); background: url(rope.webp) left center / auto 100% repeat-x; }
+
+/* ---- The stopwatch ---- */
+.time { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 32px 5vw; align-items: center; padding-block: clamp(48px, 6vw, 96px); }
+.watch { position: relative; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; display: block; width: min(100%, 610px); justify-self: center; }
+.watch svg { position: absolute; left: 14.4%; top: 36.7%; width: 71.2%; aspect-ratio: 1; overflow: visible; }
+.watch:active { transform: translateY(2px); }
+.watch text { font: 900 15px Archivo; font-stretch: 84%; text-anchor: middle; fill: var(--ink); }
+.time h2 { margin-bottom: .45em; }
+
+/* ---- The list ---- */
+.card { padding-block: clamp(48px, 6vw, 96px); }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1em 5vw; margin-block: clamp(22px, 2.4vw, 38px) clamp(30px, 3.4vw, 54px); }
+.card img { width: 100%; border: 6px solid var(--ink); }
+
+/* ---- The bell ---- */
+.alert { background: var(--ink); color: var(--paper); overflow: clip; }
+.alert .sheet { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 4fr); gap: 32px 5vw; align-items: center; padding-block: clamp(40px, 5vw, 80px); }
+.alert h2 { margin-bottom: .45em; }
+.bell { padding: 0; border: 0; background: none; cursor: pointer; justify-self: center; width: min(100%, 400px); }
+.bell img { width: 100%; transform-origin: 50% 0; }
+.bell.rung img { animation: ring .7s cubic-bezier(.3, 0, .3, 1); }
+.alert :focus-visible { outline-color: var(--lime); }
+.alert small { display: block; margin-top: 1.2em; font-size: .82em; color: #aeb3a6; }
+@keyframes ring { 12% { transform: rotate(-1.6deg); } 28% { transform: rotate(1.4deg); } 46% { transform: rotate(-.9deg); } 66% { transform: rotate(.5deg); } 84% { transform: rotate(-.2deg); } }
+
+/* ---- The gloves, hung up ---- */
+.end { position: relative; display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 0 5vw; }
+.end .words { display: grid; gap: clamp(48px, 6vw, 96px); padding-block: clamp(48px, 6vw, 96px); align-content: start; }
+.end h2 { margin-bottom: .4em; }
+.hung { width: 100%; max-width: 500px; justify-self: center; margin-top: 0; transform-origin: 50% 0; }
+pre { margin-block: 26px; padding: 22px 24px; background: var(--ink); color: var(--paper); font: 500 clamp(13px, 1.12vw, 17px)/1.75 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) { .hung { animation: sway 5.5s ease-in-out infinite alternate; } }
+@keyframes sway { from { transform: rotate(-1.3deg); } to { transform: rotate(1.3deg); } }
+footer { display: flex; justify-content: space-between; gap: 20px; padding-block: 18px 26px; border-top: 6px solid; font-weight: 700; }
+
+@media (max-width: 800px) {
+  h1 { padding-block: 7vw 5vw; gap: 2.6cqw; }
+  .say, .corner .intro, .names li, .time, .cols, .alert .sheet, .end { grid-template-columns: minmax(0, 1fr); }
+  .button { justify-self: start; }
+  .ring { width: 170%; max-width: none; margin-left: -38%; margin-top: 10px; }
+  .names li { padding-block: 16px; }
+  .name { font-size: calc(var(--s) * 1.7); }
+  .watch, .bell { width: 78%; }
+  .hung { order: -1; width: 66%; }
+  .end .words { padding-top: 34px; }
+}
+</style>
+</head>
+<body>
+<header class="sheet"><div class="top">
+  <b><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M4 19 14 5M10 19 20 5" stroke-width="2.6"/><path d="M3 13h18" stroke-width="1.2" opacity=".4"/></svg>spar</b>
+  <a href="https://github.com/swiftmade/spar">GitHub</a>
+</div></header>
+
+<main>
+  <div class="hero sheet">
+    <div class="stage">
+      <h1 aria-label="Security shouldn’t be expensive">
+        <span aria-hidden="true" style="--w: 116%; --k: 10" data-fit="100">Security</span>
+        <span aria-hidden="true" style="--w: 70%; --k: 10" data-fit="100">shouldn’t be</span>
+        <span aria-hidden="true" style="--w: 62%; --k: 10" data-fit="61">expe<i style="--r: -1.5deg; --y: -.3cqw">n</i><i style="--r: 3deg; --y: .5cqw; --x: -.2cqw">s</i><i style="--r: -5deg; --y: -.9cqw; --x: -.3cqw">i</i><i style="--r: 8deg; --y: .9cqw; --x: -.3cqw">v</i><i style="--r: -17deg; --y: -1.6cqw; --x: -.2cqw">e</i></span>
+      </h1>
+      <svg class="crack" viewBox="0 0 100 100" aria-hidden="true"><path fill="#14170f" d="M62 40 47 8l9 34ZM54 47 20 27l31 27ZM50 56 10 60l41 3ZM52 66 24 90l34-18ZM60 74l-6 26 13-24Z"/></svg>
+      <img class="glove" src="glove.webp" width="1481" height="565" alt="">
+    </div>
+    <div class="say">
+      <p>There’s a lot of good free security tooling out there, but the tools don’t speak to each other. spar connects them and gives you one list of what to fix.</p>
+      <a class="button" href="#install">Install spar</a>
+    </div>
+  </div>
+
+  <section class="corner">
+    <div class="sheet intro">
+      <h2>In your corner</h2>
+      <p>The commercial platforms are free for hobby use, and that’s rarely enough. The tools below are free for everyone, and each is good at its job. But run them yourself on 30 repositories and you have 90 reports to read.</p>
+    </div>
+    <img class="ring" src="ring.webp" width="2400" height="1000" alt="A boxing ring’s corner: red post pad, three ropes, a towel over the top one, a stool and a bucket.">
+    <div class="floor"><ul class="names sheet">
+      <li><span class="name" style="--s: 10.4vw; --w: 90%">trivy</span><p>Known vulnerabilities in your dependencies and server packages, and mistakes in Dockerfiles and Terraform.</p></li>
+      <li><span class="name" style="--s: 8.8vw; --w: 68%">opengrep</span><p>Risky code, like SQL built from strings or eval() on user input.</p></li>
+      <li><span class="name" style="--s: 8.8vw; --w: 76%">gitleaks</span><p>API keys and passwords committed to git. spar only stores a hash of what it finds.</p></li>
+      <li><span class="name" style="--s: 6.9vw; --w: 84%">OSV + CISA</span><p>New advisories, compared with your dependencies every day, and the list of vulnerabilities known to be exploited.</p></li>
+      <li class="ours"><span class="name" style="--s: 10.4vw; --w: 96%">spar</span><p>Our own checks for domains (TLS, headers, DNS, exposed files) and a small agent for servers (open ports, SSH settings, outdated software).</p></li>
+    </ul></div>
+  </section>
+
+  <div class="rope" aria-hidden="true"></div>
+
+  <section class="time sheet">
+    <button class="watch" id="watch" aria-label="Stopwatch timing your visit. Stop or start it.">
+      <img src="watch.webp" width="1080" height="1368" alt="">
+      <svg viewBox="-100 -100 200 200" aria-hidden="true">
+        <circle r="99" fill="#f0f1eb"/><g id="ticks"></g>
+        <g transform="translate(0 40)"><circle r="21" fill="none" stroke="#14170f" stroke-width="1.6"/><g id="mticks"></g><path id="min" d="M0 5V-16" stroke="#14170f" stroke-width="3" stroke-linecap="round"/></g>
+        <path id="sec" d="M0 24V-82M0 24v-12" stroke="#c0142f" stroke-width="3.4" stroke-linecap="round"/><circle r="6.5" fill="#c0142f"/><circle r="2" fill="#f0f1eb"/>
+      </svg>
+    </button>
+    <div>
+      <h2>You don’t get much time</h2>
+      <p><a href="https://vulncheck.com/blog/state-of-exploitation-1h-2026">VulnCheck</a> looked at the 495 vulnerabilities it added to its exploited list in the first half of 2026. For 23% of them, attacks had started by the day the vulnerability was published.</p>
+      <p>spar compares your dependencies with new advisories once a day, including in repositories nobody has pushed to for a year. If one is already being exploited, it goes to the top of your list and spar posts it to Slack.</p>
+    </div>
+  </section>
+
+  <div class="rope" aria-hidden="true"></div>
+
+  <section class="card sheet">
+    <h2>One upgrade, nine repositories</h2>
+    <div class="cols">
+      <p>If lodash is outdated in nine repositories, spar shows one upgrade with nine repositories under it. In the demo account below, 181 open issues come down to 30 fixes. Six of those are critical or already being exploited, so the home screen shows those six.</p>
+      <p>Next we’re adding the fixes themselves. spar will open pull requests using your own Claude key, with related fixes grouped together, because nobody wants a pull request per finding.</p>
+    </div>
+    <img src="app.webp" width="2360" height="1280" alt="spar’s home screen, headed “6 fixes need you”, listing six fixes. Two are marked as exploited in the wild.">
+  </section>
+
+  <section class="alert"><div class="sheet">
+    <div>
+      <h2>When it rings</h2>
+      <p>spar posts to Slack when a new critical issue turns up, or when a vulnerability you already have starts being exploited. The first scan of a repository doesn’t post anything, since you’ve just added it and you’re probably looking at the results anyway.</p>
+      <small>Click the bell. It makes a sound.</small>
+    </div>
+    <button class="bell" id="bell" aria-label="Ring the bell"><img src="bell.webp" width="786" height="1315" alt="A boxing bell on a red board, with a pull cord."></button>
+  </div></section>
+
+  <section class="end sheet">
+    <div class="words">
+      <div>
+        <h2>What it costs</h2>
+        <p>Nothing, if you host it yourself. We plan to make money from enterprises that need extras like single sign-on and audit logs. The rest will be Apache 2.0.</p>
+      </div>
+      <div id="install">
+        <h2>Install spar</h2>
+        <p>It’s one Docker container with a SQLite database, so a cheap VPS is fine. Railway works too.</p>
+<pre>git clone https://github.com/swiftmade/spar
+cd spar
+cp .env.example .env    # fill in three values
+docker compose up -d --build</pre>
+        <p>Then connect GitHub, choose your repositories and merge the pull request spar opens in each one. The scans run in your own GitHub Actions and spar downloads the results, so your code stays on GitHub. A domain needs a DNS record, and a server needs one install command.</p>
+        <p style="margin-top: 30px"><a class="button" href="https://github.com/swiftmade/spar">Get it on GitHub</a></p>
+      </div>
+    </div>
+    <img class="hung" src="hung.webp" width="981" height="1490" alt="A pair of red boxing gloves hanging from a nail by their laces.">
+  </section>
+</main>
+<footer class="sheet"><span>Made by Swiftmade</span><a href="https://github.com/swiftmade/spar">GitHub</a></footer>
+
+<script>
+  // The dial, then the hands: they time the visit. A click stops and starts them.
+  const mark = (n, r1, r2, w) => Array.from({ length: n }, (_, i) => { const a = (i / n) * 2 * Math.PI; return `<path d="M${Math.sin(a) * r1} ${-Math.cos(a) * r1}L${Math.sin(a) * r2} ${-Math.cos(a) * r2}" stroke="#14170f" stroke-width="${w(i)}"/>`; }).join('');
+  document.getElementById('ticks').innerHTML = mark(60, 95, 88, (i) => (i % 5 ? 1.2 : 3.6)) + Array.from({ length: 12 }, (_, i) => { const a = (i / 6) * Math.PI; return `<text x="${Math.sin(a) * 75}" y="${-Math.cos(a) * 75 + 5.4}">${i * 5 || 60}</text>`; }).join('');
+  document.getElementById('mticks').innerHTML = mark(12, 20, 16, () => 1.4);
+  const sec = document.getElementById('sec'), min = document.getElementById('min'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let gone = 0, since = performance.now(), running = true;
+  const hands = () => { const s = (gone + (running ? performance.now() - since : 0)) / 1000; const t = calm ? Math.floor(s) : Math.floor(s * 5) / 5; sec.setAttribute('transform', `rotate(${t * 6})`); min.setAttribute('transform', `rotate(${(s / 60) * 30})`); };
+  setInterval(hands, 100); hands();
+  document.getElementById('watch').onclick = () => { if (running) gone += performance.now() - since; else since = performance.now(); running = !running; };
+
+  // A struck bell: a few inharmonic partials, the high ones dying first.
+  let audio;
+  document.getElementById('bell').onclick = ({ currentTarget: b }) => {
+    audio ??= new AudioContext(); const t = audio.currentTime;
+    for (const [f, v, d] of [[523, .30, 2.6], [1046, .20, 1.9], [1412, .16, 1.4], [2093, .10, .9], [2794, .07, .6], [4310, .05, .25]]) {
+      const o = audio.createOscillator(), g = audio.createGain(); o.frequency.value = f; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + d); o.connect(g).connect(audio.destination); o.start(t); o.stop(t + d);
+    }
+    b.classList.remove('rung'); void b.offsetWidth; b.classList.add('rung');
+  };
+</script>
+</body>
+</html>

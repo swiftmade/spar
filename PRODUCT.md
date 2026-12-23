@@ -1,0 +1,38 @@
+# Product
+
+<!-- impeccable:product-schema 1 -->
+
+## Platform
+
+web
+
+## Users
+Small software teams and agencies without a dedicated security person: a CTO or lead developer who opens spar occasionally. Realistic size: 10 projects, 30 repositories, 5 servers. Enterprises later, as paying customers.
+
+## Product Purpose
+Commercial security platforms are free for hobby use, "but that's rarely enough"; good free tools exist, "but they don't speak to each other". "Security shouldn't be expensive." spar runs the free tools, deduplicates what they find and gives one list of what to fix. (Quotes: the founder's first message, 2026-12-22.)
+
+## Positioning
+Groups findings from repositories, domains and servers by the fix that clears them, across every asset. Never one pull request per finding.
+
+## Operating Context
+Self-hosted: one Docker container with SQLite. Repository scans run in the user's own GitHub Actions and spar downloads the results. Domains are checked from outside after a DNS record proves ownership. Servers run spar-agent, which connects out once a day.
+
+## Capabilities and Constraints
+- Runs trivy, opengrep and gitleaks; matches dependencies against OSV daily; ranks with CISA KEV and EPSS; own checks for domains and servers; comments on pull requests; Slack-compatible alerts.
+- Not built yet: fix pull requests written by Claude with the user's own key.
+- Money: free to self-host; enterprises will pay for extras (single sign-on, audit logs). Core Apache-2.0, license file still missing. The GitHub repository is still private.
+
+## Brand Commitments
+- Name: spar, lowercase in text. Mark: two crossing strokes with a guard line.
+- Landing page: the boxing metaphor carries it, with real boxing objects (stopwatch, ring, gloves). The headline is "Security shouldn't be expensive". (Founder, 2026-12-23.)
+- Voice: blunt and plain. No AI-sounding copy (Wikipedia's Signs of AI writing): no "not X but Y", no triads, no staccato punchlines.
+- Colour must not hurt to look at: a page drenched in the app's lime was rejected.
+
+## Evidence on Hand
+Demo data (apps/server/scripts/demo-data.mjs): 181 open issues, 30 fixes, 6 urgent. Real app screenshots. No customers, testimonials or benchmarks; never invent them.
+
+## Product Principles
+- Say what needs doing, and stay quiet otherwise.
+- Better defaults over configuration.
+- What a small team needs to be secure is never the paid part.

@@ -20,9 +20,11 @@ import { parseArtifact, type ScanResults } from './results.js';
 const ARTIFACT = 'spar-results';
 const MAX_RUN_PAGES = 5;
 const MAX_ARTIFACT_BYTES = 50 * 1024 * 1024;
-/** Events whose runs scan the default branch as it is: the only runs that update findings for now. */
 /** GitHub can leave a run queued for long; after this, Scan now may be used again. */
 const SCAN_GIVE_UP_MS = 60 * 60 * 1000;
+/** How often to look for the results of a scan someone started and is probably waiting for. */
+const SCAN_FOLLOW_MS = 15 * 1000;
+/** Events whose runs scan the default branch as it is: the only runs that update findings for now. */
 const BRANCH_EVENTS = new Set(['push', 'schedule', 'workflow_dispatch']);
 
 interface GhRun extends PrRun {
@@ -41,6 +43,7 @@ export class ScanService implements OnApplicationBootstrap, OnApplicationShutdow
   private readonly log = new Logger(ScanService.name);
   private readonly queue = new SerialQueue();
   private timer?: NodeJS.Timeout;
+  private followTimer?: NodeJS.Timeout;
   /** Scans started with Scan now whose results are not in yet: when each was asked for, by asset. */
   private readonly requested = new Map<number, number>();
 
@@ -59,10 +62,15 @@ export class ScanService implements OnApplicationBootstrap, OnApplicationShutdow
 
   onApplicationBootstrap() {
     this.timer = new PollSchedule(this.config, this.github).start(() => this.collectAll(), (m) => this.log.warn(`Collecting scans failed: ${m}`));
+    if (this.config.pollIntervalMs > 0) {
+      this.followTimer = setInterval(() => void this.collectRequested(), SCAN_FOLLOW_MS);
+      this.followTimer.unref();
+    }
   }
 
   async onApplicationShutdown() {
     clearInterval(this.timer);
+    clearInterval(this.followTimer);
     await this.queue.idle();
   }
 
@@ -70,6 +78,17 @@ export class ScanService implements OnApplicationBootstrap, OnApplicationShutdow
   async collectAll(): Promise<void> {
     if (!this.github.hasApp()) return;
     const repos = this.db.select({ id: repositories.id }).from(repositories).where(eq(repositories.active, true)).all();
+    for (const { id } of repos) await this.collect(id).catch((e) => this.log.warn(`Collecting scans failed: ${(e as Error).message}`));
+  }
+
+  /**
+   * Looks for the results of scans started with Scan now. The webhook alone is not enough: when it is missed, or
+   * comes before GitHub lists the run as completed, the next poll can be an hour away.
+   */
+  async collectRequested(): Promise<void> {
+    const waiting = [...this.requested.keys()].filter((assetId) => this.isScanning(assetId));
+    if (waiting.length === 0) return;
+    const repos = this.db.select({ id: repositories.id }).from(repositories).where(inArray(repositories.assetId, waiting)).all();
     for (const { id } of repos) await this.collect(id).catch((e) => this.log.warn(`Collecting scans failed: ${(e as Error).message}`));
   }
 

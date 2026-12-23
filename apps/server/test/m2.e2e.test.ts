@@ -408,9 +408,14 @@ describe('M2: scans in CI, collected by spar', () => {
       expect(await scanning()).toBe(true);
       await agent.post(`/api/assets/${assetOf(201)}/scan`).send({}).expect(202);
       expect(gh.dispatches).toHaveLength(1);
+      await scans.collectRequested(); // not finished yet
+      expect(await scanning()).toBe(true);
       addRun('api', { event: 'workflow_dispatch', artifact: artifact({ trivy: trivy([]), opengrep: opengrep([]), gitleaks: [] }) });
-      await scans.collect(201);
+      await scans.collectRequested(); // no webhook came
       expect(await scanning()).toBe(false);
+      const before = gh.calls.length;
+      await scans.collectRequested();
+      expect(gh.calls.length).toBe(before); // nothing to wait for, so GitHub is left alone
     });
 
     it('can be used again when GitHub refused to start the scan', async () => {

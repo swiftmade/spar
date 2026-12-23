@@ -2,6 +2,17 @@ export type SetupStatus = 'pending' | 'pr_open' | 'installed' | 'pr_closed';
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
 export type SeverityCounts = Partial<Record<Severity, number>>;
 export type FindingStatus = 'open' | 'fixed' | 'ignored';
+/** Why a vulnerability does not affect us, in CycloneDX's terms; in ours in JUSTIFICATION_LABEL (issues.tsx). */
+export type Justification =
+  | 'code_not_present'
+  | 'code_not_reachable'
+  | 'requires_configuration'
+  | 'requires_dependency'
+  | 'requires_environment'
+  | 'protected_by_compiler'
+  | 'protected_at_runtime'
+  | 'protected_at_perimeter'
+  | 'protected_by_mitigating_control';
 export type AssetType = 'repository' | 'domain' | 'host' | 'image' | 'cloud_account';
 
 export interface Session {
@@ -30,6 +41,8 @@ export interface AssetSummary {
   name: string;
   /** Domains: their favicon's version; null without one. */
   icon: string | null;
+  /** Vulnerabilities someone said do not affect it: what its VEX has to say. */
+  notAffected: number;
   openIssues: SeverityCounts;
   lastScanAt: string | null;
   repository: Pick<Repo, 'setupStatus' | 'setupPrUrl' | 'setupError' | 'active'> | null;
@@ -81,9 +94,16 @@ export interface Finding {
     aiPrompt?: string;
   };
   status: FindingStatus;
+  /** On an open finding: what was said about the package's previous version. */
   ignoredReason: string | null;
+  /** Set when it was marked as not affecting us. */
+  justification: Justification | null;
   firstSeenAt: string;
   fixedAt: string | null;
+  /** Someone said it is fixed; the next scan confirms it or reopens it. */
+  markedFixedAt: string | null;
+  /** Open again after having been fixed, or marked so. */
+  reopenedAt: string | null;
   knownExploited: boolean;
   epss: number | null;
 }
@@ -106,6 +126,15 @@ export interface Issue {
   epss: number | null;
   upgradeTo: string | null;
   findings: Finding[];
+}
+
+/** A GitHub release and whether spar kept its SBOM (server: db/schema.ts). */
+export interface Release {
+  id: number;
+  tag: string;
+  publishedAt: string;
+  status: 'listed' | 'pending' | 'scanning' | 'ready' | 'failed';
+  note: string | null;
 }
 
 /** One thing to do that clears issues on any number of assets: an upgrade, a setting, a key to rotate. */
@@ -272,8 +301,12 @@ export const api = {
   packages: (assetId: number) => call<Package[]>('GET', `/api/assets/${assetId}/packages`),
   scanAsset: (id: number) => call('POST', `/api/assets/${id}/scan`),
   /** Acts on a whole issue: every finding in it (a package's CVEs share one decision). */
-  ignoreIssue: (assetId: number, key: string, reason: string) => call('POST', `/api/assets/${assetId}/issues/ignore`, { key, reason }),
-  reopenIssue: (assetId: number, key: string) => call('POST', `/api/assets/${assetId}/issues/reopen`, { key }),
+  releases: (assetId: number) => call<Release[]>('GET', `/api/assets/${assetId}/releases`),
+  scanRelease: (assetId: number, id: number) => call('POST', `/api/assets/${assetId}/releases/${id}/scan`),
+  /** One decision about many issues, on any assets. */
+  decide: (issues: Array<{ assetId: number; key: string }>, decision: { action: 'ignore'; reason: string } | { action: 'fixed' | 'reopen' }) => call<{ changed: number }>('POST', '/api/issues', { issues, ...decision }),
+  /** With a justification: it does not affect us. `findings` limits it to some of a package's CVEs. */
+  ignoreIssue: (assetId: number, key: string, body: { reason: string; justification?: Justification; findings?: number[] }) => call('POST', `/api/assets/${assetId}/issues/ignore`, { key, ...body }),
 
   addDomain: (hostname: string, projectId?: number) => call<{ id: number }>('POST', '/api/domains', { hostname, projectId }),
   verifyDomain: (assetId: number) => call<{ verified: boolean; found: string[] }>('POST', `/api/domains/${assetId}/verify`),

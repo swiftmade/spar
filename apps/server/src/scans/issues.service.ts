@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, gte, inArray, isNull, or, type SQL } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, isNull, or, type SQL } from 'drizzle-orm';
 import { DB, type Db } from '../db/db.module.js';
 import { assetProjects, assets, assetSources, type Finding, findings, type FindingStatus, projects, type Severity, vulnerabilityIntel } from '../db/schema.js';
 import { countIssues, describeIssue, SEVERITY_RANK } from './grouping.js';
@@ -18,6 +18,15 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 export const UNASSIGNED = 'unassigned';
 /** Every asset: the issue queue spar opens on. */
 export const ALL = 'all';
+
+export type Decision = { action: 'ignore'; reason: string } | { action: 'fixed' } | { action: 'reopen' };
+
+const UNDECIDED = { ignoredReason: null, justification: null, ignoredAt: null, fixedAt: null, markedFixedAt: null, reopenedAt: null };
+const OUTCOME = {
+  ignore: (at: Date, reason: string | null) => ({ ...UNDECIDED, status: 'ignored' as const, ignoredReason: reason, ignoredAt: at }),
+  fixed: (at: Date) => ({ ...UNDECIDED, status: 'fixed' as const, fixedAt: at, markedFixedAt: at }),
+  reopen: () => ({ ...UNDECIDED, status: 'open' as const }),
+};
 
 @Injectable()
 export class IssuesService {
@@ -170,13 +179,21 @@ export class IssuesService {
     return this.db.select({ id: assets.id }).from(assets).all().map((a) => a.id).filter((id) => !assigned.has(id));
   }
 
-  /** Ignores or reopens one issue on one asset, every finding in it together; fixed findings stay fixed. */
-  setStatus(assetId: number, key: string, from: FindingStatus, set: Pick<Finding, 'status' | 'ignoredReason'>): boolean {
+  /** One decision about many issues; how many it changed. All or nothing: one transaction. */
+  decide(issues: Array<{ assetId: number; key: string }>, decision: Decision): number {
+    const set = OUTCOME[decision.action](new Date(), decision.action === 'ignore' ? decision.reason : null);
+    // Reopening undoes what a person decided, not what a scan saw.
+    const from = decision.action === 'reopen' ? or(eq(findings.status, 'ignored'), and(eq(findings.status, 'fixed'), isNotNull(findings.markedFixedAt))) : eq(findings.status, 'open');
+    return this.db.transaction((tx) => issues.filter((i) => tx.update(findings).set(set).where(and(eq(findings.assetId, i.assetId), eq(findings.issueKey, i.key), from)).run().changes > 0).length);
+  }
+
+  /** Ignores one issue on one asset: every finding in it, or only those given. Fixed findings stay fixed. */
+  setStatus(assetId: number, key: string, from: FindingStatus, set: Pick<Finding, 'status' | 'ignoredReason' | 'justification' | 'ignoredAt'>, only?: number[]): boolean {
     return (
       this.db
         .update(findings)
         .set(set)
-        .where(and(eq(findings.assetId, assetId), eq(findings.issueKey, key), eq(findings.status, from)))
+        .where(and(eq(findings.assetId, assetId), eq(findings.issueKey, key), eq(findings.status, from), only && inArray(findings.id, only)))
         .run().changes > 0
     );
   }

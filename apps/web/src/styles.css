@@ -97,6 +97,7 @@ input, select {
   min-width: 0;
 }
 input:focus, select:focus, button:focus-visible { outline: 2px solid color-mix(in srgb, var(--mark) 60%, transparent); outline-offset: 1px; }
+.actions { display: flex; gap: 8px; }
 form.inline { display: flex; gap: 8px; align-items: center; }
 form.inline input { flex: 1; }
 .field { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
@@ -222,7 +223,17 @@ form.inline input { flex: 1; }
 .sev-fill-info { background: light-dark(#c3cad2, #434a54); }
 .queue-news { margin: -2px 0 12px; font-size: 13px; color: var(--muted); }
 
-.issue-head { display: grid; grid-template-columns: 68px minmax(0, 1fr) auto; align-items: start; gap: 14px; width: 100%; height: auto; padding: 11px 16px; border-radius: 0; text-align: left; font-weight: 400; white-space: normal; }
+.issue-head { display: grid; grid-template-columns: 68px minmax(0, 1fr) auto; align-items: start; gap: 14px; width: 100%; height: auto; padding: 11px 16px 11px 42px; border-radius: 0; text-align: left; font-weight: 400; white-space: normal; }
+.issue { position: relative; }
+/* The whole corner ticks, not only the box. Beside the row's button, which opens it. */
+.issue-pick { position: absolute; z-index: 1; left: 0; top: 0; width: 42px; height: 42px; display: grid; place-items: center; cursor: pointer; }
+.issue-pick input { width: 15px; height: 15px; margin: 0; accent-color: var(--text); cursor: pointer; }
+.bulk { position: sticky; z-index: 5; bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-top: 14px; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--raise); box-shadow: 0 8px 28px light-dark(rgba(15, 23, 32, 0.16), rgba(0, 0, 0, 0.5)); font-size: 13px; }
+.bulk-count { display: flex; gap: 12px; }
+.bulk .actions { flex-wrap: wrap; }
+.bulk form { flex: 1; min-width: 260px; }
+.bulk input { height: 28px; font-size: 13px; }
+.bulk .notice { flex: 1 0 100%; margin: 0; }
 .issue-head:hover { background: var(--hover); }
 .issue-head .sev { margin-top: 2px; }
 .issue-main { display: grid; gap: 3px; min-width: 0; }
@@ -234,15 +245,20 @@ form.inline input { flex: 1; }
 .fix-hint { color: var(--good); }
 .issue-age { font-size: 12.5px; color: var(--muted); white-space: nowrap; padding-top: 1px; }
 .issue.open { background: var(--hover); }
-.issue-detail { display: grid; gap: 10px; padding: 2px 16px 16px 98px; color: var(--text-2); }
+.issue-detail { display: grid; gap: 10px; padding: 2px 16px 16px 124px; color: var(--text-2); }
 .issue-detail p { max-width: 74ch; }
-.issue-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--line); }
-.issue-actions form { flex: 1; max-width: 460px; }
+.issue-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--line); }
+.issue-actions > .hint { margin-right: auto; }
+.issue-actions form { flex: 1 0 100%; flex-wrap: wrap; }
+.issue-actions form input { flex: 1 1 220px; }
+.issue-actions select { height: 28px; max-width: 100%; font-size: 13px; }
 .issue-actions input { height: 28px; font-size: 13px; }
 .ignored { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
 
 .vulns { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .vulns li { display: grid; grid-template-columns: 68px auto minmax(0, 1fr); gap: 4px 12px; align-items: baseline; font-size: 13px; }
+.vulns.pick li { grid-template-columns: 68px auto auto minmax(0, 1fr); }
+.vulns.pick li .hint { grid-column: 4; }
 .vulns li .hint { grid-column: 3; font-size: 12.5px; }
 .vulns a { font-family: var(--mono); font-size: 12.5px; }
 .vuln-title { color: var(--text-2); overflow-wrap: anywhere; }
@@ -252,8 +268,6 @@ form.inline input { flex: 1; }
 .fix { padding: 10px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--good) 22%, transparent); }
 .fix h4 { margin-bottom: 4px; font-size: 12.5px; font-weight: 600; color: var(--good); }
 .fix .prose p:last-child { margin: 0; }
-.ai-prompt summary { display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 13px; color: var(--text-2); }
-.ai-prompt pre { max-height: 320px; }
 
 /* ---------- Asset page ---------- */
 
@@ -285,6 +299,9 @@ form.inline input { flex: 1; }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 
 .asset-types { margin-bottom: 14px; }
+.releases li { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 8px 14px; }
+.release-tag { font: 13px var(--mono); }
+.releases .hint { flex: 1; min-width: 0; }
 .package-filters { display: flex; gap: 8px; margin-bottom: 14px; }
 .package-filters input { flex: 1; max-width: 320px; height: 26px; font-size: 13px; }
 .package-filters select { max-width: 280px; }
@@ -386,9 +403,10 @@ form.inline input { flex: 1; }
 .week { margin-top: 26px; font-size: 13px; color: var(--muted); }
 
 .queue-modes { display: flex; align-items: center; gap: 8px; }
-.fix-issues { padding: 0 16px 16px 98px; }
+.fix-issues { padding: 0 16px 16px 42px; }
+.fix-issues > button { margin-bottom: 10px; }
 .fix-issues .rows { background: var(--bg); }
-.fix-issues .issue-detail { padding-left: 16px; }
+.fix-issues .issue-detail { padding-left: 42px; }
 .nav-exploited { width: 6px; height: 6px; margin-left: auto; flex: none; border-radius: 50%; background: var(--critical); }
 
 @media (max-width: 860px) {

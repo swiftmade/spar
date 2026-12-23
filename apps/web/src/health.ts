@@ -36,11 +36,11 @@ export function health(f: Facts, now = Date.now()): Health {
     return { state: 'setup', label: r.setupPrUrl ? 'Merge the setup PR' : 'Opening the setup PR', detail: null };
   }
   if (f.domain && !f.domain.verified) return { state: 'setup', label: 'Verify the domain', detail: 'Add its TXT record' };
-  if (f.host && !f.host.reporting) return { state: 'setup', label: 'Install the agent', detail: null };
+  if (f.host && !f.host.reporting) return { state: 'setup', label: 'Install the Server Agent', detail: null };
   if (f.domain?.lastError) return { state: 'problem', label: 'Last check failed', detail: f.domain.lastError };
   if (!f.lastLookAt) return { state: 'watching', label: 'Watching', detail: `not ${LOOK[f.type]} yet` };
   const age = now - new Date(f.lastLookAt).getTime();
-  if (age > STALE_AFTER[f.type]) return { state: 'stale', label: f.host ? 'Agent stopped reporting' : 'Stale', detail: `last ${LOOK[f.type]} ${ago(f.lastLookAt)}` };
+  if (age > STALE_AFTER[f.type]) return { state: 'stale', label: f.host ? 'Server Agent stopped reporting' : 'Stale', detail: `last ${LOOK[f.type]} ${ago(f.lastLookAt)}` };
   return { state: 'watching', label: 'Watching', detail: `${LOOK[f.type]} ${ago(f.lastLookAt)}` };
 }
 

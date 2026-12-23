@@ -3,7 +3,7 @@ import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { api, type AssetPage as Page, type HostFacts, type MaintenanceWindow } from './api';
 import { ago, healthOfPage } from './health';
 import { AssetIssues } from './issues';
-import { Packages } from './packages';
+import { PackagesTab } from './packages';
 import { PageHeader } from './pages';
 import { AssetIcon, ASSET_LABEL, Copy, Fact, Menu, Section, Status, Tabs } from './primitives';
 import { useAction, useAsset, useProjects } from './queries';
@@ -94,7 +94,7 @@ export function AssetPage({ assetId, tab }: { assetId: number; tab: Tab | null }
         ) : (
           <AssetIssues assetId={assetId} empty="Nothing open." />
         ))}
-      {current === 'packages' && <Packages assetId={assetId} />}
+      {current === 'packages' && <PackagesTab assetId={assetId} />}
       {current === 'details' && <Details page={page} />}
       {current === 'setup' && <Setup page={page} />}
     </div>
@@ -160,7 +160,7 @@ function Memberships({ page }: { page: Page }) {
 // ---------- Details: what spar knows about the asset ----------
 
 function Details({ page }: { page: Page }) {
-  if (page.host) return page.host.facts ? <ServerDetails facts={page.host.facts} host={page.host} /> : <div className="empty">The agent has not reported yet.</div>;
+  if (page.host) return page.host.facts ? <ServerDetails facts={page.host.facts} host={page.host} /> : <div className="empty">The Server Agent has not reported yet.</div>;
   if (page.domain) return <DomainDetails domain={page.domain} />;
   return <RepositoryDetails page={page} />;
 }
@@ -243,7 +243,7 @@ function ServerDetails({ facts, host }: { facts: HostFacts; host: NonNullable<Pa
           <Fact label="Updates">{facts.updates ? `${facts.updates.pending} pending, ${facts.updates.security} for security` : 'unknown'}</Fact>
           <Fact label="OS packages">{facts.packages ? `${facts.packages.vulnerable} known vulnerabilities (trivy ${facts.packages.version})` : 'not checked: trivy is missing'}</Fact>
           <Fact label="Firewall">{facts.firewall?.active ? `${facts.firewall.tool}${facts.firewall.defaultDeny ? ', denies by default' : ''}` : 'none active'}</Fact>
-          <Fact label="Reported">{host.lastReportAt ? `${ago(host.lastReportAt)} by spar-agent ${host.agentVersion}` : '—'}</Fact>
+          <Fact label="Reported">{host.lastReportAt ? `${ago(host.lastReportAt)} by Server Agent ${host.agentVersion}` : '—'}</Fact>
         </dl>
       </Section>
       <Section title="Listening" hint="Read from the server itself; spar scans no ports.">
@@ -398,12 +398,12 @@ function ServerSetup({ assetId, host }: { assetId: number; host: NonNullable<Pag
   return (
     <>
       <Section
-        title="Agent"
-        hint="spar-agent reports what listens, which software runs, how SSH, the firewall and Docker are set up, and pending updates, once a day. It only connects out to spar."
+        title="Server Agent"
+        hint="A small program on the server (spar-agent). It reports what listens, which software runs, how SSH, the firewall and Docker are set up, and pending updates, once a day. It only connects out to spar."
       >
         {reporting && (
           <dl className="facts">
-            <Fact label="Version">spar-agent {host.agentVersion}</Fact>
+            <Fact label="Version">{host.agentVersion}</Fact>
             <Fact label="Last report">{ago(host.lastReportAt!)}</Fact>
           </dl>
         )}
@@ -457,9 +457,9 @@ function RebootWindow({ assetId, host }: { assetId: number; host: NonNullable<Pa
   const last = m?.lastReboot;
   const serverSays: ReactNode =
     m === undefined || m === null
-      ? 'This server’s agent is older than v0.2.0: reinstall it to use reboot windows.'
+      ? 'This server’s Server Agent is older than v0.2.0: reinstall it to use reboot windows.'
       : !m.allowed
-        ? 'The server does not allow reboots: reinstall the agent with SPAR_ALLOW_REBOOT=1.'
+        ? 'The server does not allow reboots: reinstall the Server Agent with SPAR_ALLOW_REBOOT=1.'
         : m.held
           ? 'Held on the server: /etc/spar-agent/no-reboot exists.'
           : current && !m.windowInstalled
@@ -472,7 +472,7 @@ function RebootWindow({ assetId, host }: { assetId: number; host: NonNullable<Pa
   return (
     <Section
       title="Reboot window"
-      hint="Kernel fixes apply only after a reboot. In this window the agent reboots the server if one is pending, at most once."
+      hint="Kernel fixes apply only after a reboot. In this window the Server Agent reboots the server if one is pending, at most once."
       action={
         !editing && (
           <span className="row-actions">

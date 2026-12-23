@@ -16,11 +16,14 @@ Commercial security platforms are free for hobby use, "but that's rarely enough"
 Groups findings from repositories, domains and servers by the fix that clears them, across every asset. Never one pull request per finding.
 
 ## Operating Context
-Self-hosted: one Docker container with SQLite. Repository scans run in the user's own GitHub Actions and spar downloads the results. Domains are checked from outside after a DNS record proves ownership. Servers run spar-agent, which connects out once a day.
+Self-hosted: one Docker container with SQLite. Repository scans run in the user's own GitHub Actions and spar downloads the results. Domains are checked from outside after a DNS record proves ownership. Servers run spar's Server Agent (the program is spar-agent; never just "agent", which reads as an AI agent), which connects out once a day.
 
 ## Capabilities and Constraints
 - Runs trivy, opengrep and gitleaks; matches dependencies against OSV daily; ranks with CISA KEV and EPSS; own checks for domains and servers; comments on pull requests; Slack-compatible alerts.
 - Lists every package per repository with its license (lockfile, else deps.dev), flags AGPL- and GPL-like licenses as issues, and exports CycloneDX 1.6 SBOMs per repository or project. Server packages are not in it.
+- Keeps an SBOM per GitHub release, made by running its workflow on the release's tag. Pre-releases are left out, and tags from before the workflow was added cannot be scanned.
+- Vulnerabilities can be marked as not affecting a repository, with a reason, and exported as a CycloneDX 1.6 VEX.
+- Issues can be ticked and ignored, marked fixed or reopened together. Marked fixed is checked by the next scan, which reopens what it still finds. Copies a prompt for the user's own AI coding agent.
 - Not built yet: fix pull requests written by Claude with the user's own key.
 - Money: free to self-host; enterprises will pay for extras (single sign-on, audit logs). Core Apache-2.0, license file still missing. The GitHub repository is still private.
 

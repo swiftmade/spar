@@ -4,7 +4,7 @@ import { api, type AssetSummary, type AssetType, type Overview, type ProjectRef,
 import { healthOfSummary, type HealthState } from './health';
 import { FixScope, type Focus, PLURAL, ScopeIssues } from './issues';
 import { ASSET_LABEL, AssetIcon, Counts, inline, Menu, Status } from './primitives';
-import { useAction, useGitHub, useOverview, useProjects } from './queries';
+import { distinctAssets, useAction, useGitHub, useOverview, useProjects } from './queries';
 
 export function PageHeader({ title, sub, actions, crumb }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; crumb?: ReactNode }) {
   return (
@@ -19,7 +19,6 @@ export function PageHeader({ title, sub, actions, crumb }: { title: ReactNode; s
   );
 }
 
-const distinctAssets = (page: ProjectsPage) => [...new Map([...page.unassigned.assets, ...page.projects.flatMap((p) => p.assets)].map((a) => [a.id, a])).values()];
 
 /**
  * Home answers one question: does anything need me, and can I trust that answer? Alerts carry the news; this
@@ -92,7 +91,7 @@ function BlindSpots({ blind, total, alerts }: { blind: AssetSummary[]; total: nu
           ? blind.map((a, i) => (
               <span key={a.id}>
                 {i > 0 && ', '}
-                <a href={`#/assets/${a.id}/setup`}>{a.name}</a> ({healthOfSummary(a).label.replace(/^./, (c) => c.toLowerCase())})
+                <a href={`#/assets/${a.id}/setup`}>{a.name}</a> ({healthOfSummary(a).label.replace(/^\w(?!erver Agent)/, (c) => c.toLowerCase())})
               </span>
             ))
           : [n('setup') && `${n('setup')} waiting for setup`, n('stale') && `${n('stale')} gone quiet`, n('problem') && `${n('problem')} failing`].filter(Boolean).join(', ')}
@@ -155,7 +154,7 @@ function Welcome({ githubConnected }: { githubConnected: boolean }) {
         </div>
         <div className="welcome-card">
           <h3>Domains and servers</h3>
-          <p className="hint">Headers, TLS and exposed files checked from outside; servers report from inside with a small agent.</p>
+          <p className="hint">Headers, TLS and exposed files checked from outside; servers report from inside with spar’s Server Agent.</p>
           <p className="hint">Use + Add in the sidebar.</p>
         </div>
       </div>
@@ -245,6 +244,7 @@ export function ProjectPage({ project }: { project: Exclude<ProjectRef, 'all'> }
               <Menu
                 items={[
                   ...(scanned.length > 0 ? [{ label: `Download SBOM${scanned.length < repos.length ? ` (${scanned.length} of ${repos.length} repositories scanned)` : ''}`, onSelect: () => (location.href = `/api/projects/${current.id}/sbom`) }] : []),
+                  ...(scanned.some((a) => a.notAffected) ? [{ label: 'Download VEX', onSelect: () => (location.href = `/api/projects/${current.id}/vex`) }] : []),
                   { label: 'Rename', onSelect: () => setRenaming(true) },
                   {
                     label: 'Delete project',

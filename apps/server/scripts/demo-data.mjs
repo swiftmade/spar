@@ -17,6 +17,7 @@ import { hashPassword } from '../dist/auth/password.js';
 import * as schema from '../dist/db/schema.js';
 import { evaluate } from '../dist/hosts/rules.js';
 import { copyleftFindings } from '../dist/licenses/licenses.service.js';
+import { buildSbom } from '../dist/packages/sbom.js';
 import { FindingsStore } from '../dist/scans/findings-store.js';
 import { issueKeyFor } from '../dist/scans/grouping.js';
 
@@ -145,6 +146,15 @@ for (const [project, repos] of Object.entries(PROJECTS)) {
     findings.push(...copyleftFindings(inventory));
     twoLooks(id, findings, ['trivy', 'osv', 'licenses', 'opengrep', 'gitleaks'], inventory);
     db.insert(schema.scanRuns).values({ id: repoId, assetId: id, event: 'push', branch: 'main', headSha: 'demo', htmlUrl: `https://github.com/acme/${repo}/actions`, status: 'ingested', findingCount: findings.length, completedAt: LATEST }).run();
+    if (repo === 'shop-web') {
+      const repository = { name: `acme/${repo}`, url: `https://github.com/acme/${repo}`, commit: 'demo', packages: inventory };
+      const sbom = JSON.stringify(buildSbom({ name: repository.name, repository, release: 'v2.4.0' }, [repository]));
+      db.insert(schema.releases).values([
+        { id: 3, assetId: id, tag: 'v2.4.0', publishedAt: ago(3), status: 'ready', commit: 'demo', sbom },
+        { id: 2, assetId: id, tag: 'v2.3.1', publishedAt: ago(40), status: 'ready', commit: 'demo', sbom: sbom.replace('v2.4.0', 'v2.3.1') },
+        { id: 1, assetId: id, tag: 'v2.3.0', publishedAt: ago(70), status: 'failed', note: 'spar’s workflow is not in this release: it was tagged before spar was added.' },
+      ]).run();
+    }
   }
 }
 

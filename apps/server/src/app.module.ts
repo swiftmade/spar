@@ -28,6 +28,8 @@ import { IssuesService } from './scans/issues.service.js';
 import { OverviewController } from './scans/overview.controller.js';
 import { ProjectsController } from './scans/projects.controller.js';
 import { IntelService } from './scans/intel.service.js';
+import { IssuesController } from './scans/issues.controller.js';
+import { ReleasesService } from './releases/releases.service.js';
 import { ScanService } from './scans/scan.service.js';
 import { SettingsController } from './settings/settings.controller.js';
 import { SettingsService } from './settings/settings.service.js';
@@ -51,13 +53,14 @@ export class AppModule {
     return {
       module: AppModule,
       imports: [CoreModule.forRoot(config), DbModule, ...web],
-      controllers: [HealthController, AuthController, SettingsController, GitHubController, AssetsController, PackagesController, ProjectsController, OverviewController, DomainsController, HostsController, AgentController],
+      controllers: [HealthController, AuthController, SettingsController, GitHubController, AssetsController, IssuesController, PackagesController, ProjectsController, OverviewController, DomainsController, HostsController, AgentController],
       providers: [
         AuthService,
         SettingsService,
         GitHubAppService,
         SyncService,
         ScanService,
+        ReleasesService,
         IntelService,
         ReviewService,
         IssuesService,

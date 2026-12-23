@@ -196,6 +196,8 @@ export const repositories = sqliteTable('repositories', {
    * the workflow is proposed (setupStatus pending, pr_open or pr_closed): the current one keeps scanning.
    */
   active: integer('active', { mode: 'boolean' }).notNull().default(false),
+  /** When spar first listed its releases: those published later are scanned without asking. */
+  releasesSince: integer('releases_since', { mode: 'timestamp' }),
   createdAt: createdAt(),
 });
 
@@ -203,6 +205,8 @@ export const repositories = sqliteTable('repositories', {
  * One run of spar's workflow, collected from GitHub. M2 applies findings only from default-branch runs;
  * other runs (pull requests) are recorded and skipped.
  */
+/** Events of runs that say nothing about the default branch. `release` is spar's own: a manual run on a release's tag. */
+export const OTHER_EVENTS = ['pull_request', 'release'];
 export const RUN_STATUSES = ['ingested', 'skipped', 'no_results', 'failed'] as const;
 export const scanRuns = sqliteTable(
   'scan_runs',
@@ -234,6 +238,22 @@ export const scanRuns = sqliteTable(
 export const FINDING_KINDS = ['dependency', 'license', 'code', 'secret', 'iac', 'web', 'tls', 'dns', 'host'] as const;
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const;
 export const FINDING_STATUSES = ['open', 'fixed', 'ignored'] as const;
+/**
+ * Why a vulnerability in a package does not affect the software that ships it: CycloneDX's justifications,
+ * which is what a VEX document has to give (packages/vex.ts).
+ */
+export const JUSTIFICATIONS = [
+  'code_not_present',
+  'code_not_reachable',
+  'requires_configuration',
+  'requires_dependency',
+  'requires_environment',
+  'protected_by_compiler',
+  'protected_at_runtime',
+  'protected_at_perimeter',
+  'protected_by_mitigating_control',
+] as const;
+export type Justification = (typeof JUSTIFICATIONS)[number];
 export type FindingKind = (typeof FINDING_KINDS)[number];
 export type Severity = (typeof SEVERITIES)[number];
 export type FindingStatus = (typeof FINDING_STATUSES)[number];
@@ -268,13 +288,21 @@ export const findings = sqliteTable(
     /** Kind-specific facts (package versions, CWE, every location of a repeated secret), as JSON. */
     details: text('details', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
     status: text('status', { enum: FINDING_STATUSES }).notNull().default('open'),
+    /** On an open finding: what was said about the version before this one, which nobody confirmed for this one. */
     ignoredReason: text('ignored_reason'),
+    /** Set: ignored because it does not affect us, which goes in the VEX. Null: any other reason to ignore it. */
+    justification: text('justification', { enum: JUSTIFICATIONS }),
+    ignoredAt: integer('ignored_at', { mode: 'timestamp' }),
     /** The CI run that found it, for repository scans; null for checks spar runs itself (domains). */
     firstSeenRunId: integer('first_seen_run_id'),
     lastSeenRunId: integer('last_seen_run_id'),
     firstSeenAt: integer('first_seen_at', { mode: 'timestamp' }).notNull(),
     lastSeenAt: integer('last_seen_at', { mode: 'timestamp' }).notNull(),
     fixedAt: integer('fixed_at', { mode: 'timestamp' }),
+    /** Someone said it is fixed. The next look at the asset either confirms it (and clears this) or reopens it. */
+    markedFixedAt: integer('marked_fixed_at', { mode: 'timestamp' }),
+    /** Open again after having been fixed, or marked so (then markedFixedAt says when). */
+    reopenedAt: integer('reopened_at', { mode: 'timestamp' }),
   },
   (t) => [
     uniqueIndex('findings_asset_fingerprint').on(t.assetId, t.fingerprint),
@@ -411,4 +439,29 @@ export const alerts = sqliteTable(
     baseline: integer('baseline', { mode: 'boolean' }).notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.assetId, t.fingerprint, t.reason] })],
+);
+
+/**
+ * A repository's GitHub releases. pending: to be scanned; listed: from before spar looked, scanned on request;
+ * scanning: spar's workflow runs on its tag; ready: its SBOM is kept, and never changes; failed: see note.
+ */
+export const RELEASE_STATUSES = ['listed', 'pending', 'scanning', 'ready', 'failed'] as const;
+export const releases = sqliteTable(
+  'releases',
+  {
+    id: integer('id').primaryKey(), // GitHub's release id
+    assetId: integer('asset_id')
+      .notNull()
+      .references(() => assets.id, { onDelete: 'cascade' }),
+    tag: text('tag').notNull(),
+    publishedAt: integer('published_at', { mode: 'timestamp' }).notNull(),
+    status: text('status', { enum: RELEASE_STATUSES }).notNull(),
+    note: text('note'),
+    /** The commit its tag pointed at when the scan started; the scan must be of this one. */
+    commit: text('commit'),
+    requestedAt: integer('requested_at', { mode: 'timestamp' }),
+    /** CycloneDX JSON, as made when the release was scanned. */
+    sbom: text('sbom'),
+  },
+  (t) => [index('releases_asset').on(t.assetId)],
 );

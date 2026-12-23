@@ -1,15 +1,64 @@
 import { useState } from 'react';
-import type { Package } from './api';
+import { api, type Package } from './api';
+import { ago } from './health';
 import { Section } from './primitives';
-import { usePackages } from './queries';
+import { distinctAssets, useAction, usePackages, useProjects, useReleases } from './queries';
 
 const SHOWN = 200;
 const UNKNOWN = 'Unknown';
 const licenseOf = (p: Package) => p.licenses?.join(p.type === 'gomod' ? ' and ' : ' or ') || UNKNOWN;
 
+/** The Packages tab: what the repository is made of now, and the SBOM kept for each release. */
+export function PackagesTab({ assetId }: { assetId: number }) {
+  return (
+    <>
+      <Releases assetId={assetId} />
+      <Packages assetId={assetId} />
+    </>
+  );
+}
+
+const STATUS = { listed: 'not scanned', pending: 'waiting to be scanned', scanning: 'scanning', ready: '', failed: 'no SBOM' } as const;
+
+function Releases({ assetId }: { assetId: number }) {
+  const query = useReleases(assetId);
+  const scan = useAction((id: number) => api.scanRelease(assetId, id));
+  if (!query.data?.length) return null;
+  return (
+    <Section title="Releases" hint="spar scans the code of each new GitHub release and keeps its SBOM, which doesn’t change afterwards. Pre-releases are left out.">
+      <ul className="rows releases">
+        {query.data.map((r) => (
+          <li key={r.id}>
+            <span className="release-tag">{r.tag}</span>
+            <span className="hint">
+              released {ago(r.publishedAt)}
+              {STATUS[r.status] && ` · ${STATUS[r.status]}`}
+              {r.note && `: ${r.note}`}
+            </span>
+            {r.status === 'ready' ? (
+              <a className="button secondary small" href={`/api/assets/${assetId}/releases/${r.id}/sbom`} title="CycloneDX 1.6, JSON">
+                Download SBOM
+              </a>
+            ) : r.status === 'scanning' || r.status === 'pending' ? (
+              <span className="spinner" />
+            ) : (
+              <button className="secondary small" disabled={scan.isPending} onClick={() => scan.mutate(r.id)}>
+                {r.status === 'failed' ? 'Try again' : 'Scan'}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {scan.error && <p className="notice bad">{scan.error.message}</p>}
+    </Section>
+  );
+}
+
 /** Every package in a repository's lockfiles with its license, and the same list as an SBOM to hand over. */
-export function Packages({ assetId }: { assetId: number }) {
+function Packages({ assetId }: { assetId: number }) {
   const query = usePackages(assetId);
+  const projects = useProjects();
+  const notAffected = projects.data ? (distinctAssets(projects.data).find((a) => a.id === assetId)?.notAffected ?? 0) : 0;
   const [search, setSearch] = useState('');
   const [license, setLicense] = useState<string | null>(null);
   if (query.error) return <p className="notice bad">{query.error.message}</p>;
@@ -30,9 +79,16 @@ export function Packages({ assetId }: { assetId: number }) {
       title={`${query.data.length} ${query.data.length === 1 ? 'package' : 'packages'}`}
       hint="From the lockfiles in the latest scan. Licenses come from the lockfile, or from deps.dev when it doesn’t say."
       action={
-        <a className="button secondary small" href={`/api/assets/${assetId}/sbom`} title="CycloneDX 1.6, JSON">
-          Download SBOM
-        </a>
+        <div className="actions">
+          {notAffected > 0 && (
+            <a className="button secondary small" href={`/api/assets/${assetId}/vex`} title={`Which vulnerabilities don’t affect it, and why (${notAffected}). CycloneDX 1.6, JSON`}>
+              Download VEX
+            </a>
+          )}
+          <a className="button secondary small" href={`/api/assets/${assetId}/sbom`} title="CycloneDX 1.6, JSON">
+            Download SBOM
+          </a>
+        </div>
       }
     >
       <div className="package-filters">

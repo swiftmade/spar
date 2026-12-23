@@ -1,9 +1,9 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, Inject, NotFoundException, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
-import { and, desc, eq, ne } from 'drizzle-orm';
+import { and, desc, eq, notInArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { CONFIG, type Config } from '../config.js';
 import { DB, type Db } from '../db/db.module.js';
-import { assetProjects, assets, domains, FINDING_STATUSES, hosts, projects, pullRequestReviews, repositories, scanRuns } from '../db/schema.js';
+import { assetProjects, assets, domains, FINDING_STATUSES, findings, hosts, JUSTIFICATIONS, OTHER_EVENTS, projects, pullRequestReviews, repositories, scanRuns } from '../db/schema.js';
 import { DomainsService, verificationRecord } from '../domains/domains.service.js';
 import { parseBody } from '../validation.js';
 import { IntelService } from './intel.service.js';
@@ -11,7 +11,13 @@ import { IssuesService } from './issues.service.js';
 import { ScanService } from './scan.service.js';
 
 const issueBody = z.object({ key: z.string().min(1).max(1000) });
-const ignoreBody = issueBody.extend({ reason: z.string().trim().min(3, 'Say why, so others know later').max(500) });
+const ignoreBody = issueBody.extend({
+  reason: z.string().trim().min(3, 'Say why, so others know later').max(500),
+  /** The vulnerability does not affect us, and this is why: published in the VEX. */
+  justification: z.enum(JUSTIFICATIONS).optional(),
+  /** Only these findings of the issue: some of a package's CVEs. */
+  findings: z.array(z.number().int()).min(1, 'Pick at least one').max(1000).optional(),
+});
 const statusQuery = z.enum(FINDING_STATUSES).catch('open');
 
 /** One asset's page: what it is, its projects, its latest scan, and every issue found on it. */
@@ -62,7 +68,7 @@ export class AssetsController {
           completedAt: scanRuns.completedAt,
         })
         .from(scanRuns)
-        .where(and(eq(scanRuns.assetId, id), ne(scanRuns.event, 'pull_request')))
+        .where(and(eq(scanRuns.assetId, id), notInArray(scanRuns.event, OTHER_EVENTS)))
         .orderBy(desc(scanRuns.id))
         .limit(1)
         .get() ?? null;
@@ -125,17 +131,20 @@ export class AssetsController {
     await this.scans.scanNow(repo.id);
   }
 
-  /** Ignores an issue: every finding in it, together (a package's CVEs share one decision). */
+  /** Ignores an issue: a package's CVEs share one decision, unless only some of them are given. */
   @Post(':id/issues/ignore')
   ignore(@Param('id', ParseIntPipe) id: number, @Body() body: unknown) {
-    const { key, reason } = parseBody(ignoreBody, body);
-    if (!this.issues.setStatus(id, key, 'open', { status: 'ignored', ignoredReason: reason })) throw new NotFoundException();
+    const { key, reason, justification, findings: only } = parseBody(ignoreBody, body);
+    if (justification && !this.inPackageOfRepository(id, key)) throw new BadRequestException('Only a vulnerable package in a repository can be marked as not affecting you.');
+    if (!this.issues.setStatus(id, key, 'open', { status: 'ignored', ignoredReason: reason, justification: justification ?? null, ignoredAt: new Date() }, only)) throw new NotFoundException();
   }
 
-  /** Undoes Ignore. The next scan decides whether it is still there; until then it counts as open. */
-  @Post(':id/issues/reopen')
-  reopen(@Param('id', ParseIntPipe) id: number, @Body() body: unknown) {
-    const { key } = parseBody(issueBody, body);
-    if (!this.issues.setStatus(id, key, 'ignored', { status: 'open', ignoredReason: null })) throw new NotFoundException();
+  private inPackageOfRepository(assetId: number, key: string): boolean {
+    return !!this.db
+      .select({ id: findings.id })
+      .from(findings)
+      .innerJoin(repositories, eq(repositories.assetId, findings.assetId))
+      .where(and(eq(findings.assetId, assetId), eq(findings.issueKey, key), eq(findings.kind, 'dependency')))
+      .get();
   }
 }

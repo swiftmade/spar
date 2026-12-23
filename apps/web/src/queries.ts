@@ -1,5 +1,5 @@
 import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type FindingStatus, type ProjectRef } from './api';
+import { api, type FindingStatus, type ProjectRef, type ProjectsPage } from './api';
 
 /**
  * Server state lives in TanStack Query: one cache, one set of keys. Reads are `useQuery`; writes are
@@ -34,6 +34,9 @@ type Interval<T> = number | false | ((query: { state: { data: T | undefined } })
 export const useProjects = (refetchInterval?: Interval<Awaited<ReturnType<typeof api.projects>>>) =>
   useQuery({ queryKey: keys.projects, queryFn: api.projects, refetchInterval });
 
+/** An asset can be in several projects; here each is once. */
+export const distinctAssets = (page: ProjectsPage) => [...new Map([...page.unassigned.assets, ...page.projects.flatMap((p) => p.assets)].map((a) => [a.id, a])).values()];
+
 export const useProjectIssues = (project: ProjectRef, status: FindingStatus) =>
   useQuery({ queryKey: keys.projectIssues(project, status), queryFn: () => api.projectIssues(project, status) });
 
@@ -43,6 +46,14 @@ export const useAsset = (id: number, status: FindingStatus) =>
   useQuery({ queryKey: keys.asset(id, status), queryFn: () => api.asset(id, status) });
 
 export const usePackages = (assetId: number) => useQuery({ queryKey: keys.packages(assetId), queryFn: () => api.packages(assetId) });
+
+/** Looked at again while a scan runs: it takes minutes, in CI. */
+export const useReleases = (assetId: number) =>
+  useQuery({
+    queryKey: ['assets', assetId, 'releases'],
+    queryFn: () => api.releases(assetId),
+    refetchInterval: (query) => (query.state.data?.some((r) => r.status === 'scanning' || r.status === 'pending') ? 20_000 : false),
+  });
 
 export const useGitHub = (refetchInterval?: Interval<Awaited<ReturnType<typeof api.github>>>) =>
   useQuery({ queryKey: keys.github, queryFn: api.github, refetchInterval });

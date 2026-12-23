@@ -301,8 +301,8 @@ describe('M2: scans in CI, collected by spar', () => {
       addRun('api', { artifact: artifact({ trivy: trivy([['lodash', '4.17.20', 'CVE-2020-8203', 'HIGH']]), opengrep: opengrep([]), gitleaks: [] }) });
       await scans.collect(201);
       expect((await findingsOf(201, 'ignored')).findings[0]).toMatchObject({ ruleId: 'CVE-2020-8203', ignoredReason: 'Not reachable from our code' });
-      await agent.post(`/api/assets/${assetOf(201)}/issues/reopen`).send({ key: target.issueKey }).expect(201);
-      await agent.post(`/api/assets/${assetOf(201)}/issues/reopen`).send({ key: 'single:nope' }).expect(404);
+      await agent.post('/api/issues').send({ action: 'reopen', issues: [{ assetId: assetOf(201), key: target.issueKey }] }).expect(200, { changed: 1 });
+      await agent.post('/api/issues').send({ action: 'reopen', issues: [{ assetId: assetOf(201), key: 'single:nope' }] }).expect(200, { changed: 0 });
       expect((await findingsOf(201)).findings.map((f: { ruleId: string }) => f.ruleId)).toContain('CVE-2020-8203');
     });
 
@@ -374,7 +374,7 @@ describe('M2: scans in CI, collected by spar', () => {
       await scans.collect(201);
       const before = gh.notModified;
       await scans.collect(201);
-      expect(gh.notModified).toBe(before + 1); // the runs list: unchanged, answered 304
+      expect(gh.notModified).toBe(before + 2); // the runs and the releases: unchanged, answered 304
     });
 
     it('shows open counts by severity and the last scan in the repository list', async () => {
@@ -674,6 +674,66 @@ describe('M2: scans in CI, collected by spar', () => {
       expect(page.projects.map((p: { name: string }) => p.name)).toEqual(['Blog & docs']);
       expect(page.unassigned.assets.map((a: { name: string }) => a.name)).toContain('acme/api');
       expect(page.unassigned.assets.map((a: { name: string }) => a.name)).not.toContain('web-1'); // still in the blog
+    });
+  });
+
+  describe('an SBOM per release', () => {
+    const release = (id: number, tag_name: string, published_at: string, extra = {}) => gh.releases.push({ id, repo: 'acme/api', tag_name, published_at, sha: `sha-of-${tag_name}`, ...extra });
+    const list = async () => ((await agent.get(`/api/assets/${assetOf(201)}/releases`).expect(200)).body as Array<{ tag: string; status: string; note: string | null }>).map((r) => [r.tag, r.status, r.note]);
+    const withPackages = (version: string) => artifact({ trivy: { Results: [{ Target: 'package-lock.json', Type: 'npm', Packages: [{ Name: 'left-pad', Version: version, Relationship: 'direct', Identifier: { PURL: `pkg:npm/left-pad@${version}` }, Licenses: ['MIT'] }] }] }, opengrep: opengrep([]), gitleaks: [] });
+    const soon = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+    const lastRun = async () => (await agent.get(`/api/assets/${assetOf(201)}`).expect(200)).body.lastRun;
+
+    it('leaves releases from before alone, and scans new ones by themselves', async () => {
+      new Database(config.databasePath).prepare('update repositories set releases_since = null where id = 201').run();
+      release(1, 'v1.0', '2026-01-01T00:00:00Z', { workflow: false });
+      gh.dispatches = [];
+      await scans.collect(201);
+      expect(await list()).toEqual([['v1.0', 'listed', null]]);
+      release(2, 'v2.0', soon(1));
+      release(3, 'v2.1-beta', soon(1), { prerelease: true });
+      await scans.collect(201);
+      await scans.collect(201);
+      expect(gh.dispatches).toEqual([{ repo: 'acme/api', ref: 'v2.0' }]);
+      expect(await list()).toEqual([['v2.0', 'scanning', null], ['v1.0', 'listed', null]]);
+    });
+
+    it('keeps the SBOM of the released code, without touching what is known about the default branch', async () => {
+      const [before, open] = [await lastRun(), (await findingsOf(201)).findings.length];
+      addRun('api', { event: 'workflow_dispatch', head_branch: 'v2.0', head_sha: 'sha-of-v2.0', artifact: withPackages('1.3.0') });
+      await scans.collect(201);
+      expect((await list())[0]).toEqual(['v2.0', 'ready', null]);
+      expect(await lastRun()).toEqual(before);
+      expect((await findingsOf(201)).findings.length).toBe(open);
+      const get = async () => (await agent.get(`/api/assets/${assetOf(201)}/releases/2/sbom`).expect(200));
+      const res = await get();
+      expect(res.headers['content-disposition']).toContain('acme-api-v2.0.cdx.json');
+      const bom = JSON.parse(res.text ?? res.body.toString());
+      expect(bom.metadata.component).toMatchObject({ name: 'acme/api', version: 'v2.0', properties: [{ name: 'spar:commit', value: 'sha-of-v2.0' }] });
+      expect(bom.components.map((c: { purl: string }) => c.purl)).toEqual(['pkg:npm/left-pad@1.3.0']);
+
+      // Someone runs the workflow on the tag again: the SBOM stays as it was.
+      addRun('api', { event: 'workflow_dispatch', head_branch: 'v2.0', head_sha: 'moved', artifact: withPackages('9.9.9') });
+      await scans.collect(201);
+      expect(JSON.parse((await get()).text ?? (await get()).body.toString())).toEqual(bom);
+    });
+
+    it('says why a release has no SBOM', async () => {
+      const scan = (id: number) => agent.post(`/api/assets/${assetOf(201)}/releases/${id}/scan`).send({});
+      await scan(1).expect(202);
+      expect((await list())[1]).toEqual(['v1.0', 'failed', expect.stringContaining('before spar was added')]);
+      await scan(99).expect(404);
+
+      release(4, 'v3.0', soon(2));
+      await scans.collect(201);
+      addRun('api', { event: 'workflow_dispatch', head_branch: 'v3.0', head_sha: 'something-else', artifact: withPackages('1.3.0') });
+      await scans.collect(201);
+      expect((await list())[0]).toEqual(['v3.0', 'failed', expect.stringContaining('not on sha-of-')]);
+
+      await scan(4).expect(202); // and trying again works
+      addRun('api', { event: 'workflow_dispatch', head_branch: 'v3.0', head_sha: 'sha-of-v3.0', artifact: withPackages('1.3.0') });
+      await scans.collect(201);
+      expect((await list())[0]).toEqual(['v3.0', 'ready', null]);
     });
   });
 });

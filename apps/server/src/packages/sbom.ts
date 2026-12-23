@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import licenseIds from 'spdx-license-ids/index.json' with { type: 'json' };
 import deprecatedIds from 'spdx-license-ids/deprecated.json' with { type: 'json' };
 import { osvEcosystem } from '../advisories/ecosystems.js';
@@ -23,6 +23,14 @@ export interface SbomRepository {
   packages: SbomPackage[] | null;
 }
 
+export const TOOLS = { components: [{ type: 'application', name: 'spar' }] };
+
+/** A UUID (version 8: made our own way) that is the same for the same text. */
+export function uuidOf(text: string): string {
+  const h = createHash('sha256').update(text).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
 const IDS = new Set<string>([...licenseIds, ...deprecatedIds]);
 
 /** CycloneDX takes a list of licenses, or exactly one SPDX expression. */
@@ -35,14 +43,16 @@ function licensesOf(p: SbomPackage) {
   return list.map((l) => ({ license: IDS.has(l) ? { id: l } : { name: l } }));
 }
 
-const refOf = (p: SbomPackage) => p.purl ?? `${p.type}:${p.name}@${p.version}`;
+export const refOf = (p: SbomPackage) => p.purl ?? `${p.type}:${p.name}@${p.version}`;
 
 /**
  * A CycloneDX 1.6 SBOM of one repository, or of a project's repositories. Each package is listed once, with the
  * lockfiles it is in. spar knows which packages a repository uses directly, not what those bring in, so the
  * dependency graph is declared incomplete; so is a repository that was never scanned.
+ *
+ * The serial number comes from the contents, so a VEX made separately can point into the same SBOM (vex.ts).
  */
-export function buildSbom(subject: { name: string; repository?: SbomRepository }, repositories: SbomRepository[], now = new Date()) {
+export function buildSbom(subject: { name: string; repository?: SbomRepository; /** The tag, for the SBOM of a release. */ release?: string }, repositories: SbomRepository[], now = new Date()) {
   const single = subject.repository;
   const application = (r: SbomRepository) => ({
     type: 'application',
@@ -51,7 +61,8 @@ export function buildSbom(subject: { name: string; repository?: SbomRepository }
     ...(r.commit ? { version: r.commit } : {}),
     externalReferences: [{ type: 'vcs', url: r.url }],
   });
-  const root = single ? application(single) : { type: 'application', 'bom-ref': `project:${subject.name}`, name: subject.name };
+  const released = subject.release && { version: subject.release, ...(single?.commit ? { properties: [{ name: 'spar:commit', value: single.commit }] } : {}) };
+  const root = single ? { ...application(single), ...released } : { type: 'application', 'bom-ref': `project:${subject.name}`, name: subject.name };
 
   const components = new Map<string, { package: SbomPackage; locations: Set<string> }>();
   for (const r of repositories) {
@@ -65,17 +76,12 @@ export function buildSbom(subject: { name: string; repository?: SbomRepository }
   }
   const unscanned = repositories.filter((r) => !r.packages).map((r) => `repository:${r.name}`);
   const scanned = repositories.filter((r) => r.packages).map((r) => `repository:${r.name}`);
-  return {
+  const contents = {
     $schema: 'http://cyclonedx.org/schema/bom-1.6.schema.json',
     bomFormat: 'CycloneDX',
     specVersion: '1.6',
-    serialNumber: `urn:uuid:${randomUUID()}`,
     version: 1,
-    metadata: {
-      timestamp: now.toISOString(),
-      tools: { components: [{ type: 'application', name: 'spar' }] },
-      component: root,
-    },
+    metadata: { tools: TOOLS, component: root },
     components: [
       ...(single ? [] : repositories.map(application)),
       ...[...components].sort(([a], [b]) => (a < b ? -1 : 1)).map(([ref, { package: p, locations }]) => {
@@ -100,4 +106,7 @@ export function buildSbom(subject: { name: string; repository?: SbomRepository }
       ...(unscanned.length ? [{ aggregate: 'unknown', assemblies: unscanned, dependencies: unscanned }] : []),
     ],
   };
+  return { ...contents, serialNumber: `urn:uuid:${uuidOf(JSON.stringify(contents))}`, metadata: { timestamp: now.toISOString(), ...contents.metadata } };
 }
+
+export type Sbom = ReturnType<typeof buildSbom>;

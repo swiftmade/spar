@@ -85,6 +85,27 @@
       "when": 1798008869167,
       "tag": "0011_domain_icons",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798009600008,
+      "tag": "0012_not_affected",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1798009875109,
+      "tag": "0013_marked_fixed",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1798010117259,
+      "tag": "0014_releases",
+      "breakpoints": true
     }
   ]
 }

@@ -15,13 +15,17 @@ export class FindingsStore {
   /**
    * Updates an asset's findings from one complete look at it, in one transaction: new findings open, known
    * ones are refreshed (and reopened if they had been fixed), and open findings a completed tool no longer
-   * reports are marked fixed. Ignored findings stay ignored. A package inventory, if the results carry one,
+   * reports are marked fixed. Ignored findings stay ignored, except that "not affected" is
+   * a claim about one version: when the package's version changes, the finding opens again. A package inventory, if the results carry one,
    * replaces the asset's.
+   *
+   * "Marked fixed" is a claim this look settles: gone confirms it, still there reopens the finding. Only a look
+   * from after the claim can: not an older scan arriving late, nor `rematch`, the same packages held against newer advisories.
    *
    * New findings are baseline when their source (tool, check, agent area) has never completed on this asset
    * before: a first scan, or a newly added check, describes the asset as it is, and is not news to alert on.
    */
-  apply(assetId: number, results: ScanResults, at: Date, runId: number | null): Applied {
+  apply(assetId: number, results: ScanResults, at: Date, runId: number | null, { rematch = false } = {}): Applied {
     return this.db.transaction((tx) => {
       const completedBefore = new Set(tx.select({ source: assetSources.source }).from(assetSources).where(eq(assetSources.assetId, assetId)).all().map((s) => s.source));
       const baseline: string[] = [];
@@ -31,6 +35,8 @@ export class FindingsStore {
             id: findings.id,
             fingerprint: findings.fingerprint,
             status: findings.status,
+            justification: findings.justification,
+            markedFixedAt: findings.markedFixedAt,
             tool: findings.tool,
             issueKey: findings.issueKey,
             title: findings.title,
@@ -44,6 +50,7 @@ export class FindingsStore {
           .all()
           .map((f) => [f.fingerprint, f]),
       );
+      const canSettle = (f: { markedFixedAt: Date | null }) => !f.markedFixedAt || (!rematch && at > f.markedFixedAt);
       const newCves = new Set<string>();
       const unchanged: number[] = [];
       for (const f of results.findings) {
@@ -69,7 +76,7 @@ export class FindingsStore {
           continue;
         }
         const same =
-          known.status !== 'fixed' &&
+          (known.status !== 'fixed' || !canSettle(known)) &&
           known.tool === content.tool &&
           known.issueKey === content.issueKey &&
           known.title === content.title &&
@@ -85,7 +92,8 @@ export class FindingsStore {
               ...content,
               lastSeenRunId: runId,
               lastSeenAt: at,
-              ...(known.status === 'fixed' ? { status: 'open' as const, fixedAt: null } : {}),
+              ...(known.status === 'fixed' && canSettle(known) ? { status: 'open' as const, fixedAt: null, reopenedAt: at } : {}),
+              ...(known.status === 'ignored' && known.justification && known.details.installedVersion !== f.details.installedVersion ? { status: 'open' as const, ignoredAt: null } : {}),
             })
             .where(eq(findings.id, known.id))
             .run();
@@ -101,7 +109,10 @@ export class FindingsStore {
       const completed = new Set<string>(results.completed);
       for (const f of existing.values()) {
         if (f.status === 'open' && completed.has(f.tool) && !seen.has(f.fingerprint)) {
-          tx.update(findings).set({ status: 'fixed', fixedAt: at }).where(eq(findings.id, f.id)).run();
+          tx.update(findings).set({ status: 'fixed', fixedAt: at, markedFixedAt: null, reopenedAt: null }).where(eq(findings.id, f.id)).run();
+        }
+        if (f.status === 'fixed' && f.markedFixedAt && canSettle(f) && completed.has(f.tool) && !seen.has(f.fingerprint)) {
+          tx.update(findings).set({ markedFixedAt: null }).where(eq(findings.id, f.id)).run();
         }
       }
       const firstRuns = results.completed.filter((s) => !completedBefore.has(s));

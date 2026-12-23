@@ -163,22 +163,46 @@ export function Menu({ items }: { items: Array<{ label: string; onSelect: () => 
   );
 }
 
+/**
+ * Copies text. The clipboard API exists only on https and localhost, and spar is often opened over plain http
+ * inside a network, so there it falls back to selecting the text and copying that.
+ */
+async function copyText(text: string) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.style.position = 'fixed';
+  document.body.append(area);
+  area.select();
+  const copied = document.execCommand('copy');
+  area.remove();
+  if (!copied) throw new Error('Copying is blocked by the browser.');
+}
+
+/** A button that copies, and says that it did. The text is made on click: it can be long. */
+export function CopyButton({ text, label = 'Copy', className = 'ghost small', title }: { text: () => string; label?: string; className?: string; title?: string }) {
+  const [state, setState] = useState<'copied' | 'failed' | null>(null);
+  return (
+    <button
+      type="button"
+      className={className}
+      title={title}
+      onClick={() => {
+        void copyText(text())
+          .then(() => setState('copied'), () => setState('failed'))
+          .then(() => setTimeout(() => setState(null), 1500));
+      }}
+    >
+      {state === 'copied' ? 'Copied' : state === 'failed' ? 'Could not copy' : label}
+    </button>
+  );
+}
+
 export function Copy({ value, display }: { value: string; display?: string }) {
-  const [copied, setCopied] = useState(false);
   return (
     <span className="copy">
       <code>{display ?? value}</code>
-      <button
-        className="ghost small"
-        onClick={() =>
-          void navigator.clipboard.writeText(value).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          })
-        }
-      >
-        {copied ? 'Copied' : 'Copy'}
-      </button>
+      <CopyButton text={() => value} />
     </span>
   );
 }

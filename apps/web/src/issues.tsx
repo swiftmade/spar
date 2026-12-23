@@ -1,7 +1,8 @@
-import { type FormEvent, type ReactNode, useCallback, useState } from 'react';
-import { api, type AssetType, type Finding, type FindingStatus, type Fix, type Issue, type ProjectRef, type Severity } from './api';
+import { createContext, type FormEvent, type ReactNode, useCallback, useContext, useState } from 'react';
+import { api, type AssetType, type Finding, type FindingStatus, type Fix, type Issue, type Justification, type ProjectRef, type Severity } from './api';
 import { ago } from './health';
-import { AssetIcon, inline, Prose, SEVERITIES, Sev } from './primitives';
+import { AssetIcon, CopyButton, inline, Prose, SEVERITIES, Sev } from './primitives';
+import { promptFor } from './prompt';
 import { useAction, useAsset, useProjectIssues } from './queries';
 
 const KIND: Record<Finding['kind'], string> = {
@@ -20,6 +21,89 @@ const firstSeen = (i: Issue) => i.findings.map((f) => f.firstSeenAt).sort()[0];
 
 export const isUrgent = (i: { severity: Severity; knownExploited: boolean }) => i.knownExploited || i.severity === 'critical';
 const ref = (i: Issue) => `${i.asset.id}:${i.key}`;
+
+const PROMPT_LABEL = 'Copy prompt for AI agent';
+
+/** Fixed because someone said so, which no scan has confirmed yet. */
+const isMarkedFixed = (i: Issue) => i.findings.some((f) => f.status === 'fixed' && f.markedFixedAt);
+/** What can be decided from a list: anything open or ignored; of the fixed, only what a person marked so. */
+const selectable = (i: Issue) => i.findings[0].status !== 'fixed' || isMarkedFixed(i);
+
+/** Which issues are ticked, by ref. Ticking a fix ticks its issues. */
+const Selection = createContext<{ selected: ReadonlySet<string>; set: (issues: Issue[], on: boolean) => void }>({ selected: new Set(), set: () => undefined });
+
+function Pick({ issues, label }: { issues: Issue[]; label: string }) {
+  const { selected, set } = useContext(Selection);
+  const some = issues.some((i) => selected.has(ref(i)));
+  const all = issues.length > 0 && issues.every((i) => selected.has(ref(i)));
+  if (issues.length === 0) return null;
+  return (
+    <label className="issue-pick">
+      <input type="checkbox" aria-label={`Select ${label}`} checked={all} ref={(el) => void (el && (el.indeterminate = some && !all))} onChange={() => set(issues, !all)} />
+    </label>
+  );
+}
+
+/** What to do with the ticked issues. Stays in view at the bottom while scrolling. */
+function BulkBar({ issues, total, status, onAll, onClear }: { issues: Issue[]; total: number; status: FindingStatus; onAll: () => void; onClear: () => void }) {
+  const [ignoring, setIgnoring] = useState(false);
+  const [reason, setReason] = useState('');
+  const decide = useAction((decision: Parameters<typeof api.decide>[1]) => api.decide(issues.map((i) => ({ assetId: i.asset.id, key: i.key })), decision));
+  const act = (decision: Parameters<typeof api.decide>[1]) => decide.mutate(decision, { onSuccess: onClear });
+  return (
+    <div className="bulk" role="region" aria-label="Selected issues">
+      <span className="bulk-count">
+        {issues.length} {issues.length === 1 ? 'issue' : 'issues'} selected
+        {issues.length < total && (
+          <button className="link" onClick={onAll}>
+            Select all {total}
+          </button>
+        )}
+        <button className="link" onClick={onClear}>
+          Clear
+        </button>
+      </span>
+      {ignoring ? (
+        <form
+          className="inline"
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            act({ action: 'ignore', reason });
+          }}
+        >
+          <input autoFocus placeholder={issues.length === 1 ? 'Why ignore it?' : 'Why ignore them?'} value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setIgnoring(false)} required minLength={3} maxLength={500} />
+          <button className="secondary small" disabled={decide.isPending}>
+            Ignore {issues.length}
+          </button>
+          <button type="button" className="ghost small" onClick={() => setIgnoring(false)}>
+            Cancel
+          </button>
+        </form>
+      ) : (
+        <span className="actions">
+          <CopyButton className="secondary small" text={() => promptFor(issues)} label={PROMPT_LABEL} />
+          {status === 'open' ? (
+            <>
+              <button className="secondary small" onClick={() => setIgnoring(true)}>
+                Ignore…
+              </button>
+              <button className="secondary small" disabled={decide.isPending} title={MARK_FIXED_HINT} onClick={() => act({ action: 'fixed' })}>
+                Mark fixed
+              </button>
+            </>
+          ) : (
+            <button className="secondary small" disabled={decide.isPending} onClick={() => act({ action: 'reopen' })}>
+              Reopen
+            </button>
+          )}
+        </span>
+      )}
+      {decide.error && <p className="notice bad">{decide.error.message}</p>}
+    </div>
+  );
+}
+
+const MARK_FIXED_HINT = 'The next scan checks it: if the problem is still there, it opens again.';
 
 export type Focus = 'urgent' | 'new' | null;
 
@@ -76,6 +160,7 @@ function IssueQueue({
   const [type, setType] = useState<AssetType | null>(null);
   const [focus, setFocus] = useState<Focus>(initialFocus);
   const [byFix, setByFix] = useState(true);
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   if (error) return <p className="notice bad">{error.message}</p>;
   const all = issues ?? [];
   const counts = Object.fromEntries(SEVERITIES.map((s) => [s, all.filter((i) => i.severity === s).length])) as Record<Severity, number>;
@@ -84,6 +169,17 @@ function IssueQueue({
   const shown = all.filter(
     (i) => (severities.length === 0 || severities.includes(i.severity)) && (!type || i.asset.type === type) && (active !== 'new' || i.isNew) && (active !== 'urgent' || isUrgent(i)),
   );
+  // Only what is on screen: filtering something out must not leave it ticked out of sight.
+  const choices = shown.filter(selectable);
+  const picked = choices.filter((i) => ticked.has(ref(i)));
+  const selection = {
+    selected: new Set(picked.map(ref)),
+    set: (issues: Issue[], on: boolean) => {
+      const next = new Set(picked.map(ref));
+      for (const i of issues) on ? next.add(ref(i)) : next.delete(ref(i));
+      setTicked(next);
+    },
+  };
   const urgent = all.filter(isUrgent).length;
   const fresh = all.filter((i) => i.isNew).length;
   const toggle = (s: Severity) => setSeverities(severities.includes(s) ? severities.filter((x) => x !== s) : [...severities, s]);
@@ -100,7 +196,7 @@ function IssueQueue({
         <div className="queue-modes">
           <div className="segmented" role="tablist" aria-label="Status">
             {(['open', 'fixed', 'ignored'] as const).map((s) => (
-              <button key={s} role="tab" aria-selected={s === status} className={s === status ? 'on' : ''} onClick={() => onStatus(s)}>
+              <button key={s} role="tab" aria-selected={s === status} className={s === status ? 'on' : ''} onClick={() => (setTicked(new Set()), onStatus(s))}>
                 {s[0].toUpperCase() + s.slice(1)}
               </button>
             ))}
@@ -146,6 +242,7 @@ function IssueQueue({
           {fresh > 0 && focusButton('new', `${fresh} new this week`)}
         </p>
       )}
+      <Selection.Provider value={selection}>
       {issues === null ? (
         <div className="rows loading" />
       ) : shown.length === 0 ? (
@@ -155,6 +252,8 @@ function IssueQueue({
       ) : (
         <IssueRows issues={shown} showAsset={!!fixes} />
       )}
+      </Selection.Provider>
+      {picked.length > 0 && <BulkBar issues={picked} total={choices.length} status={status} onAll={() => selection.set(choices, true)} onClear={() => setTicked(new Set())} />}
     </div>
   );
 }
@@ -202,6 +301,7 @@ function FixRow({ fix, issues, initiallyOpen }: { fix: Fix; issues: Issue[]; ini
   const reveal = useCallback((el: HTMLLIElement | null) => void (initiallyOpen && el?.scrollIntoView({ block: 'center' })), [initiallyOpen]);
   return (
     <li ref={reveal} className={open ? 'issue open' : 'issue'}>
+      <Pick issues={issues.filter(selectable)} label={fix.title} />
       <button className="issue-head" onClick={() => setOpen(!open)} aria-expanded={open}>
         <Sev severity={fix.severity} />
         <span className="issue-main">
@@ -217,6 +317,7 @@ function FixRow({ fix, issues, initiallyOpen }: { fix: Fix; issues: Issue[]; ini
       </button>
       {open && (
         <div className="fix-issues">
+          <CopyButton className="secondary small" text={() => promptFor(issues)} label={issues.length === 1 ? PROMPT_LABEL : `Copy prompt for all ${issues.length}`} title="Everything spar knows about them, for your own AI coding agent" />
           <IssueRows issues={issues} showAsset />
         </div>
       )}
@@ -239,6 +340,7 @@ function IssueRow({ issue, showAsset }: { issue: Issue; showAsset: boolean }) {
   const [first] = issue.findings;
   return (
     <li className={open ? 'issue open' : 'issue'}>
+      <Pick issues={selectable(issue) ? [issue] : []} label={issue.title} />
       <button className="issue-head" onClick={() => setOpen(!open)} aria-expanded={open}>
         <Sev severity={issue.severity} />
         <span className="issue-main">
@@ -254,6 +356,8 @@ function IssueRow({ issue, showAsset }: { issue: Issue; showAsset: boolean }) {
               </span>
             )}
             <span>{KIND[issue.kind]}</span>
+            {first.status === 'open' && issue.findings.some((f) => f.reopenedAt) && <span className="warn-text">came back</span>}
+            {isMarkedFixed(issue) && <span>marked fixed, waiting for a scan</span>}
             {issue.file && (
               <code>
                 {issue.file}
@@ -270,14 +374,36 @@ function IssueRow({ issue, showAsset }: { issue: Issue; showAsset: boolean }) {
   );
 }
 
+const JUSTIFICATION_LABEL: Record<Justification, string> = {
+  code_not_present: 'the vulnerable code isn’t in what we ship',
+  code_not_reachable: 'the vulnerable code is never called',
+  requires_configuration: 'it needs a setting we don’t use',
+  requires_dependency: 'it needs a package we don’t have',
+  requires_environment: 'it needs an environment we don’t run in',
+  protected_by_compiler: 'the compiler prevents it',
+  protected_at_runtime: 'the runtime prevents it',
+  protected_at_perimeter: 'a firewall or proxy blocks it',
+  protected_by_mitigating_control: 'another protection stops it',
+};
+
 function IssueDetail({ issue }: { issue: Issue }) {
-  const [reason, setReason] = useState('');
-  // Ignore and Reopen act on the whole issue: every CVE of a package together.
-  const ignore = useAction(() => api.ignoreIssue(issue.asset.id, issue.key, reason));
-  const reopen = useAction(() => api.reopenIssue(issue.asset.id, issue.key));
+  // Said about the package's previous version, and to be confirmed for this one: the form starts from it.
+  const before = issue.findings.find((f) => f.status === 'open' && f.justification);
+  const [reason, setReason] = useState(before?.ignoredReason ?? '');
+  const [justification, setJustification] = useState<Justification | ''>(before?.justification ?? '');
+  const [affecting, setAffecting] = useState<number[]>(before ? issue.findings.filter((f) => !f.justification).map((f) => f.id) : []);
+  const chosen = issue.findings.filter((f) => !affecting.includes(f.id)).map((f) => f.id);
+  const [ignoring, setIgnoring] = useState(!!before);
+  const canPick = ignoring && justification !== '' && issue.findings.length > 1;
+  // Ignore and Reopen act on every CVE of a package together, but "not affected" can be true of only some.
+  const ignore = useAction(() => api.ignoreIssue(issue.asset.id, issue.key, { reason, ...(justification ? { justification, findings: chosen } : {}) }));
+  const target = [{ assetId: issue.asset.id, key: issue.key }];
+  const reopen = useAction(() => api.decide(target, { action: 'reopen' }));
+  const markFixed = useAction(() => api.decide(target, { action: 'fixed' }));
+  const back = issue.findings.find((f) => f.status === 'open' && f.reopenedAt);
   const [first] = issue.findings;
   const pkg = issue.kind === 'dependency' ? first.details : null;
-  const error = ignore.error ?? reopen.error;
+  const error = ignore.error ?? reopen.error ?? markFixed.error;
   return (
     <div className="issue-detail">
       {issue.attribution && <p className="hint">Attributed here because {issue.attribution}</p>}
@@ -293,10 +419,18 @@ function IssueDetail({ issue }: { issue: Issue }) {
               'At least one has no fixed version yet.'
             )}
           </p>
-          <ul className="vulns">
+          <ul className={canPick && first.status === 'open' ? 'vulns pick' : 'vulns'}>
             {issue.findings.map((f) => (
               <li key={f.id}>
                 <Sev severity={f.severity} />
+                {canPick && f.status === 'open' && (
+                  <input
+                    type="checkbox"
+                    aria-label={`${f.ruleId} doesn’t affect us`}
+                    checked={!affecting.includes(f.id)}
+                    onChange={(e) => setAffecting(e.target.checked ? affecting.filter((id) => id !== f.id) : [...affecting, f.id])}
+                  />
+                )}
                 {f.details.url ? <a href={f.details.url}>{f.ruleId}</a> : <span>{f.ruleId}</span>}
                 <span className="vuln-title">{inline(f.title)}</span>
                 <span className="hint">
@@ -311,20 +445,50 @@ function IssueDetail({ issue }: { issue: Issue }) {
       ) : (
         <FindingDetail finding={first} />
       )}
+      {back && (
+        <p className="hint warn-text">
+          {back.markedFixedAt ? `Marked fixed ${ago(back.markedFixedAt)}, but a scan ${ago(back.reopenedAt!)} still found it.` : `This was fixed before, and came back ${ago(back.reopenedAt!)}.`}
+        </p>
+      )}
+      {before && (
+        <p className="hint">
+          You marked {String(pkg?.package)} as not affecting you before its version changed. Check that it still holds for {pkg?.installedVersion}.
+        </p>
+      )}
       <footer className="issue-actions">
         <span className="hint">
           first seen {ago(firstSeen(issue))}
-          {first.fixedAt && ` · fixed ${ago(first.fixedAt)}`}
+          {first.fixedAt && ` · ${isMarkedFixed(issue) ? 'marked fixed' : 'fixed'} ${ago(first.fixedAt)}`}
         </span>
+        {first.status !== 'fixed' && <CopyButton className="secondary small" text={() => promptFor([issue])} label={PROMPT_LABEL} title="Everything spar knows about it, for your own AI coding agent" />}
+        {first.status === 'open' && (
+          <button className="secondary small" disabled={markFixed.isPending} title={MARK_FIXED_HINT} onClick={() => markFixed.mutate()}>
+            Mark fixed
+          </button>
+        )}
+        {first.status === 'open' && (
+          <button className="secondary small" aria-expanded={ignoring} onClick={() => setIgnoring(!ignoring)}>
+            Ignore…
+          </button>
+        )}
+        {isMarkedFixed(issue) && (
+          <button className="secondary small" disabled={reopen.isPending} onClick={() => reopen.mutate()}>
+            Reopen
+          </button>
+        )}
         {first.status === 'ignored' ? (
           <span className="ignored">
-            Ignored: <em>{first.ignoredReason}</em>
+            <span>
+              {first.justification ? `Not affected, ${JUSTIFICATION_LABEL[first.justification]}: ` : 'Ignored: '}
+              <em>{first.ignoredReason}</em>
+            </span>
             <button className="ghost small" disabled={reopen.isPending} onClick={() => reopen.mutate()}>
               Reopen
             </button>
           </span>
         ) : (
-          first.status === 'open' && (
+          first.status === 'open' &&
+          ignoring && (
             <form
               className="inline"
               onSubmit={(e: FormEvent) => {
@@ -332,9 +496,21 @@ function IssueDetail({ issue }: { issue: Issue }) {
                 ignore.mutate();
               }}
             >
-              <input placeholder="Why ignore it?" value={reason} onChange={(e) => setReason(e.target.value)} required minLength={3} />
-              <button className="secondary small" disabled={ignore.isPending}>
-                {pkg && issue.findings.length > 1 ? 'Ignore package' : 'Ignore'}
+              {pkg && issue.asset.type === 'repository' && (
+                <select value={justification} onChange={(e) => setJustification(e.target.value as Justification | '')} aria-label="Kind of reason">
+                  <option value="">We accept the risk, or another reason</option>
+                  <optgroup label="It doesn’t affect us, because">
+                    {Object.entries(JUSTIFICATION_LABEL).map(([id, label]) => (
+                      <option key={id} value={id}>
+                        {label[0].toUpperCase() + label.slice(1)}
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              )}
+              <input placeholder={justification ? 'How do you know? Goes in the VEX' : 'Why ignore it?'} value={reason} onChange={(e) => setReason(e.target.value)} required minLength={3} maxLength={500} />
+              <button className="secondary small" disabled={ignore.isPending || (canPick && chosen.length === 0)}>
+                {justification ? (canPick ? `Not affected by ${chosen.length} of ${issue.findings.length}` : 'Not affected') : pkg && issue.findings.length > 1 ? 'Ignore package' : 'Ignore'}
               </button>
             </form>
           )
@@ -365,35 +541,10 @@ function FindingDetail({ finding: f }: { finding: Finding }) {
           <Prose text={d.fix} />
         </div>
       )}
-      {d.aiPrompt && <AiPrompt prompt={d.aiPrompt} />}
       {d.severityNote && <p className="hint">{d.severityNote}</p>}
       <p className="hint mono">
         {[f.ruleId, ...(d.advisories && d.advisories.length > 1 ? d.advisories : []), ...(d.cwe ?? [])].join(' · ')}
       </p>
     </>
-  );
-}
-
-function AiPrompt({ prompt }: { prompt: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <details className="ai-prompt">
-      <summary>
-        Prompt for a coding agent
-        <button
-          className="ghost small"
-          onClick={(e) => {
-            e.preventDefault();
-            void navigator.clipboard.writeText(prompt).then(() => {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            });
-          }}
-        >
-          {copied ? 'Copied' : 'Copy'}
-        </button>
-      </summary>
-      <pre>{prompt}</pre>
-    </details>
   );
 }

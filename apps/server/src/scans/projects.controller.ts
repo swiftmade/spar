@@ -1,8 +1,8 @@
 import { ConflictException, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Patch, Post, Put, Query, Body } from '@nestjs/common';
-import { and, asc, eq, max, ne } from 'drizzle-orm';
+import { and, asc, count, eq, isNotNull, max, notInArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { DB, type Db } from '../db/db.module.js';
-import { assetProjects, assets, domainIcons, domains, hosts, FINDING_STATUSES, projects, repositories, scanRuns } from '../db/schema.js';
+import { assetProjects, assets, domainIcons, domains, findings, hosts, FINDING_STATUSES, OTHER_EVENTS, projects, repositories, scanRuns } from '../db/schema.js';
 import { parseBody } from '../validation.js';
 import { groupFixes } from './fixes.js';
 import { IssuesService, ALL, UNASSIGNED } from './issues.service.js';
@@ -40,7 +40,7 @@ export class ProjectsController {
       this.db
         .select({ assetId: scanRuns.assetId, at: max(scanRuns.completedAt) })
         .from(scanRuns)
-        .where(and(eq(scanRuns.status, 'ingested'), ne(scanRuns.event, 'pull_request')))
+        .where(and(eq(scanRuns.status, 'ingested'), notInArray(scanRuns.event, OTHER_EVENTS)))
         .groupBy(scanRuns.assetId)
         .all()
         .map((r) => [r.assetId, r.at]),
@@ -60,6 +60,8 @@ export class ProjectsController {
         .map((h) => [h.assetId, h]),
     );
     const icons = new Map(this.db.select({ assetId: domainIcons.assetId, hash: domainIcons.hash }).from(domainIcons).all().map((i) => [i.assetId, i.hash]));
+    const statements = this.db.select({ assetId: findings.assetId, n: count() }).from(findings).where(and(eq(findings.status, 'ignored'), isNotNull(findings.justification))).groupBy(findings.assetId).all();
+    const notAffected = new Map(statements.map((s) => [s.assetId, s.n]));
     const membership = Map.groupBy(this.db.select().from(assetProjects).all(), (m) => m.projectId);
     const assetRows = this.db.select().from(assets).orderBy(asc(assets.name)).all().map((a) => ({
       id: a.id,
@@ -68,6 +70,8 @@ export class ProjectsController {
       /** Domains: the favicon's version, for /api/domains/:id/icon?v=…; null without one. */
       icon: icons.get(a.id) ?? null,
       openIssues: perAsset.get(a.id) ?? {},
+      /** Vulnerabilities someone said do not affect it: what its VEX has to say. */
+      notAffected: notAffected.get(a.id) ?? 0,
       lastScanAt: lastScan.get(a.id) ?? domainByAsset.get(a.id)?.lastCheckedAt ?? hostByAsset.get(a.id)?.lastReportAt ?? null,
       repository: repoByAsset.get(a.id) ?? null,
       domain: domainOf(domainByAsset.get(a.id)),

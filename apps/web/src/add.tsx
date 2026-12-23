@@ -9,7 +9,7 @@ type Kind = Extract<AssetType, 'repository' | 'domain' | 'host'>;
 const KINDS: Array<{ kind: Kind; title: string; text: string }> = [
   { kind: 'repository', title: 'Repositories', text: 'Dependencies, code and leaked secrets, scanned in your GitHub Actions.' },
   { kind: 'domain', title: 'Domain', text: 'Headers, TLS, DNS and exposed files, checked from outside.' },
-  { kind: 'host', title: 'Server', text: 'What runs and listens on a Linux server, reported by a small agent.' },
+  { kind: 'host', title: 'Server', text: 'What runs and listens on a Linux server, reported by spar’s Server Agent.' },
 ];
 
 /** The one way to add anything: pick what, give the one thing spar needs, then finish on its Setup tab. */
@@ -119,7 +119,7 @@ function NamedAsset({ kind, projectId, onDone }: { kind: 'domain' | 'host'; proj
     add.mutate(undefined, { onSuccess: onDone });
   };
   const next: ReactNode =
-    kind === 'domain' ? 'Next, you add a DNS record that proves the domain is yours.' : 'Next, spar shows a command to install its agent on the server.';
+    kind === 'domain' ? 'Next, you add a DNS record that proves the domain is yours.' : 'Next, spar shows a command to install the Server Agent on it.';
   return (
     <form className="step" onSubmit={submit}>
       <label className="field">

@@ -103,6 +103,18 @@ export class DomainsService implements OnApplicationBootstrap, OnApplicationShut
     return this.queue.idle();
   }
 
+  find(assetId: number) {
+    return this.db.select().from(domains).where(eq(domains.assetId, assetId)).get();
+  }
+
+  /** Why the domain may not be tested now: its record is looked up again. Null when it is still ours. */
+  async ownershipProblem(assetId: number): Promise<string | null> {
+    const domain = this.find(assetId);
+    if (!domain?.verifiedAt) return 'The domain is not verified.';
+    const record = verificationRecord(domain.hostname, domain.verificationToken);
+    return (await this.lookupRecord(domain)).includes(record.value) ? null : `The TXT record ${record.name} is gone, so spar did not start. Put it back and try again.`;
+  }
+
   private async lookupRecord(domain: { hostname: string; verificationToken: string }): Promise<string[]> {
     return this.resolveTxt(verificationRecord(domain.hostname, domain.verificationToken).name).then(
       (rows) => rows.map((chunks) => chunks.join('')),

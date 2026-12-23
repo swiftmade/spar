@@ -25,6 +25,7 @@ export const keys = {
   packages: (id: number) => ['assets', id, 'packages'] as const,
   github: ['github'] as const,
   settings: ['settings'] as const,
+  pentests: ['pentests'] as const,
 };
 
 export const useSession = () => useQuery({ queryKey: keys.session, queryFn: api.session, staleTime: Infinity });
@@ -66,7 +67,7 @@ export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: ap
  */
 export function useAction<TArgs = void, TResult = unknown>(
   fn: (args: TArgs) => Promise<TResult>,
-  invalidate: 'findings' | 'github' | 'settings' | 'session' = 'findings',
+  invalidate: 'findings' | 'github' | 'settings' | 'session' | 'pentests' = 'findings',
 ) {
   const client = useQueryClient();
   return useMutation({
@@ -77,6 +78,7 @@ export function useAction<TArgs = void, TResult = unknown>(
         github: [keys.github, keys.projects, ['assets']],
         settings: [keys.settings, keys.overview],
         session: [keys.session],
+        pentests: [keys.pentests],
       };
       await Promise.all(groups[invalidate].map((queryKey) => client.invalidateQueries({ queryKey })));
     },

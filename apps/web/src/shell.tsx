@@ -1,4 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { OpenSourcePage } from './open-source';
+import { PentestPage, PentestsPage } from './pentest';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { AddDialog } from './add';
 import { api } from './api';
@@ -34,9 +36,12 @@ export function Routes() {
   if (project) return <ProjectPage key={project} project={project === 'unassigned' ? 'unassigned' : Number(project)} />;
   if (asset) return <AssetPage key={asset[1]} assetId={Number(asset[1])} tab={(asset[2] as 'issues' | 'packages' | 'details' | 'setup' | undefined) ?? null} />;
   if (hash === '#/assets') return <AssetsPage />;
+  const pentest = /^#\/pentests(?:\/(\d+))?$/.exec(hash);
+  if (pentest) return pentest[1] ? <PentestPage key={pentest[1]} id={Number(pentest[1])} /> : <PentestsPage />;
   const issues = /^#\/issues(?:\/(urgent|new|auto|fixed)(?:\/(.+))?)?$/.exec(hash);
   if (issues) return <IssuesPage key={hash} focus={issues[1] === 'urgent' || issues[1] === 'new' ? issues[1] : null} view={issues[1] === 'auto' || issues[1] === 'fixed' ? issues[1] : 'open'} openFix={issues[2] ? decodeURIComponent(issues[2]) : null} />;
   if (hash === '#/settings') return <Settings />;
+  if (hash === '#/open-source') return <OpenSourcePage />;
   return <HomePage />;
 }
 
@@ -46,7 +51,6 @@ export function Logo({ size = 22 }: { size?: number }) {
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" className="logo-mark">
       <path d="M4 19 L14 5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
       <path d="M10 19 L20 5" stroke="var(--mark)" strokeWidth="2.4" strokeLinecap="round" />
-      <path d="M3 13 H21" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" opacity="0.35" />
     </svg>
   );
 }
@@ -92,6 +96,7 @@ export function Shell({ children, user }: { children: ReactNode; user: string })
           {link('#/', 'Overview', undefined, undefined, false, <NavIcon d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" />)}
           {link('#/issues', 'Issues', page ? total(page.total) : undefined, hash.startsWith('#/issues'), false, <NavIcon d="M12 4l9 16H3z M12 10v4.5 M12 17.2v.1" />)}
           {link('#/assets', 'Assets', undefined, hash === '#/assets' || hash.startsWith('#/assets/'), false, <NavIcon d="M12 3l9 4.5-9 4.5-9-4.5z M3 12l9 4.5 9-4.5 M3 16.5L12 21l9-4.5" />)}
+          {link('#/pentests', 'Pentest', undefined, hash.startsWith('#/pentests'), false, <NavIcon d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M12 1v4 M12 19v4 M1 12h4 M19 12h4" />)}
         </nav>
         <nav className="nav">
           <p className="nav-heading">

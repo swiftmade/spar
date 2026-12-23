@@ -94,6 +94,8 @@ export interface Finding {
     /** Dependencies matched against OSV: the advisories merged into this finding, and a note when none rated it. */
     advisories?: string[];
     severityNote?: string;
+    /** Pentests: the address it was found at. */
+    foundAt?: string;
     /** Domain checks: why it matters, how to fix it, and a prompt for a coding agent. */
     why?: string;
     fix?: string;
@@ -239,6 +241,53 @@ export interface Usage {
   source: string | null;
 }
 
+export interface OpenSourcePackage {
+  name: string;
+  version: string;
+  license: string;
+  url: string;
+  /** The license in full, when the package comes with it. */
+  text: string | null;
+}
+
+export type PentestStatus = 'queued' | 'running' | 'done' | 'stopped' | 'failed';
+
+export interface PentestResult {
+  key: string;
+  template: string;
+  title: string;
+  severity: Severity;
+  at: string;
+  found: string[];
+  description: string | null;
+  impact: string | null;
+  fix: string | null;
+  references: string[];
+  cves: string[];
+  cwes: string[];
+  cvss: number | null;
+  /** The request as a curl command. */
+  request: string | null;
+}
+
+export interface Pentest {
+  id: number;
+  assetId: number;
+  hostname: string;
+  status: PentestStatus;
+  error: string | null;
+  startedBy: string;
+  requestedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  percent: number;
+  requests: number;
+  /** How many tests it ran; null until it knows. */
+  templates: number | null;
+  templatesVersion: string | null;
+  results: PentestResult[] | null;
+}
+
 /** A package in one of a repository's lockfiles. */
 export interface Package {
   id: number;
@@ -353,6 +402,11 @@ export const api = {
   deleteProject: (id: number) => call('DELETE', `/api/projects/${id}`),
   addToProject: (projectId: number, assetId: number) => call('PUT', `/api/projects/${projectId}/assets/${assetId}`),
   removeFromProject: (projectId: number, assetId: number) => call('DELETE', `/api/projects/${projectId}/assets/${assetId}`),
+  openSource: () => call<OpenSourcePackage[]>('GET', '/api/open-source'),
+  pentests: () => call<{ pentests: Array<Omit<Pentest, 'results'> & { counts: SeverityCounts }>; domains: Array<{ assetId: number; hostname: string }> }>('GET', '/api/pentests'),
+  pentest: (id: number) => call<Pentest>('GET', `/api/pentests/${id}`),
+  startPentest: (assetId: number) => call<{ id: number }>('POST', '/api/pentests', { assetId }),
+  stopPentest: (id: number) => call<void>('POST', `/api/pentests/${id}/stop`, {}),
   /** What a vulnerability means. Slow the first time: Claude writes it then. */
   explain: (findingId: number) => call<Explained>('POST', `/api/findings/${findingId}/explain`, {}),
   usage: (assetId: number, name: string, version: string, file: string) => call<Usage | null>('GET', `/api/assets/${assetId}/usage?${new URLSearchParams({ package: name, version, file })}`),

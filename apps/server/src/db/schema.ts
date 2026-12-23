@@ -432,6 +432,54 @@ export interface Explanation {
   model: string;
 }
 
+export const PENTEST_STATUSES = ['queued', 'running', 'done', 'stopped', 'failed'] as const;
+
+/** Pentests of a domain and what each found: a record of that day, whatever happens to the issues later. */
+export const pentests = sqliteTable(
+  'pentests',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    assetId: integer('asset_id').notNull().references(() => assets.id, { onDelete: 'cascade' }),
+    hostname: text('hostname').notNull(),
+    status: text('status', { enum: PENTEST_STATUSES }).notNull().default('queued'),
+    error: text('error'),
+    /** Email of who started it. */
+    startedBy: text('started_by').notNull(),
+    requestedAt: createdAt(),
+    startedAt: integer('started_at', { mode: 'timestamp' }),
+    finishedAt: integer('finished_at', { mode: 'timestamp' }),
+    percent: integer('percent').notNull().default(0),
+    requests: integer('requests').notNull().default(0),
+    /** How many of nuclei's templates it ran, and from which release of them. */
+    templates: integer('templates'),
+    templatesVersion: text('templates_version'),
+    results: text('results', { mode: 'json' }).$type<PentestResult[]>(),
+  },
+  (t) => [index('pentests_asset').on(t.assetId)],
+);
+
+export type Pentest = typeof pentests.$inferSelect;
+
+export interface PentestResult {
+  key: string;
+  template: string;
+  title: string;
+  severity: Severity;
+  /** The address it was found at. */
+  at: string;
+  /** What gave it away: names, versions. Never a leaked secret. */
+  found: string[];
+  description: string | null;
+  impact: string | null;
+  fix: string | null;
+  references: string[];
+  cves: string[];
+  cwes: string[];
+  cvss: number | null;
+  /** The request as a curl command, to see it again. */
+  request: string | null;
+}
+
 /** Licenses looked up at deps.dev for packages whose lockfile does not say. An empty list: deps.dev does not know either. */
 export const packageLicenses = sqliteTable(
   'package_licenses',

@@ -80,4 +80,4 @@ Migrations run automatically on start.
 
 ## License
 
-Apache-2.0 (to be added with the first release).
+[Apache-2.0](LICENSE). The licenses of the software inside spar are listed in Settings, and in `THIRD_PARTY_LICENSES.txt` in the image.

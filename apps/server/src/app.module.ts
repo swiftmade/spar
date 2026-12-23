@@ -28,6 +28,9 @@ import { DomainsService } from './domains/domains.service.js';
 import { FindingsStore } from './scans/findings-store.js';
 import { IssuesService } from './scans/issues.service.js';
 import { OverviewController } from './scans/overview.controller.js';
+import { OpenSourceController } from './open-source/open-source.controller.js';
+import { PentestController } from './pentest/pentest.controller.js';
+import { PentestService } from './pentest/pentest.service.js';
 import { ProjectsController } from './scans/projects.controller.js';
 import { IntelService } from './scans/intel.service.js';
 import { IgnoreRulesService } from './scans/ignore-rules.js';
@@ -56,7 +59,7 @@ export class AppModule {
     return {
       module: AppModule,
       imports: [CoreModule.forRoot(config), DbModule, ...web],
-      controllers: [HealthController, AuthController, SettingsController, GitHubController, AssetsController, IssuesController, PackagesController, ProjectsController, OverviewController, DomainsController, HostsController, AgentController, ExplainController],
+      controllers: [HealthController, AuthController, SettingsController, GitHubController, AssetsController, IssuesController, PackagesController, ProjectsController, OverviewController, DomainsController, HostsController, AgentController, ExplainController, PentestController, OpenSourceController],
       providers: [
         AuthService,
         SettingsService,
@@ -77,6 +80,7 @@ export class AppModule {
         FreshnessService,
         EolService,
         ExplainService,
+        PentestService,
         { provide: APP_GUARD, useClass: SessionGuard },
       ],
     };

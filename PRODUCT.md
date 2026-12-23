@@ -30,8 +30,10 @@ Self-hosted: one Docker container with SQLite. Repository scans run in the user'
 - Puts issues aside by itself, in a tab of their own, each with its reason: packages only used in development, code in tests, low or medium vulnerabilities with under 0.1% chance of exploitation (EPSS), and server packages without a released fix. Never leaked secrets, malware or anything exploited in the wild. One click moves an issue back for good.
 - An issue opens beside the list: what it means, whether it affects you, where your code imports the package or what brings it in (JavaScript, TypeScript, Python, Go), and how to fix it.
 - With a Claude key, explains each vulnerability in plain words, once, from the public advisory alone; no code is sent. Without one, it says so and shows the advisory.
+- Pentests, on demand, of verified domains. The first one downloads nuclei (a pinned, checksum-verified release; not in the image, because it contains a GPL library) and its templates. It runs the templates that only read (about 7,400), 25 requests a second, with progress and a Stop button. A report per test, also as a PDF. Medium and above become issues; only a complete later pentest closes them. No login, no form submissions, no password guessing.
+- An open source licenses page, from a list made when the image is built (`scripts/open-source.mjs`). The build fails on a license that is not on its allowed list.
 - Not built yet: fix pull requests written by Claude with the user's own key.
-- Money: free to self-host; enterprises will pay for extras (single sign-on, audit logs). Core Apache-2.0, license file still missing. The GitHub repository is still private.
+- Money: free to self-host; enterprises will pay for extras (single sign-on, audit logs). Core Apache-2.0 (LICENSE). The GitHub repository is still private.
 
 ## Brand Commitments
 - Name: spar, lowercase in text. Mark: two crossing strokes with a guard line.

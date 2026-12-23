@@ -10,6 +10,8 @@ export function MarkFixedDialog({ issues, onClose, onDone }: { issues: Issue[]; 
   const [error, setError] = useState('');
   const { decide } = useDecisions();
   const many = issues.length > 1;
+  // The daily scan does not look for what a pentest found.
+  const next = issues.every((i) => i.findings.every((f) => f.tool === 'nuclei')) ? 'pentest' : 'scan';
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -18,7 +20,7 @@ export function MarkFixedDialog({ issues, onClose, onDone }: { issues: Issue[]; 
       await decide({
         issues,
         save: () => api.decide(targets(issues), { action: 'fixed', ...(note.trim() ? { note } : {}) }),
-        done: `Marked ${many ? `${issues.length} issues` : '1 issue'} fixed. The next scan checks ${many ? 'them' : 'it'}.`,
+        done: `Marked ${many ? `${issues.length} issues` : '1 issue'} fixed. The next ${next} checks ${many ? 'them' : 'it'}.`,
         undo: true,
       });
       onClose();
@@ -46,7 +48,7 @@ export function MarkFixedDialog({ issues, onClose, onDone }: { issues: Issue[]; 
             onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && e.currentTarget.form?.requestSubmit()}
           />
         </label>
-        <p className="hint">The next scan checks {many ? 'them. Whatever is still there opens again' : 'it. If the problem is still there, it opens again'}, with your note.</p>
+        <p className="hint">The next {next} checks {many ? 'them. Whatever is still there opens again' : 'it. If the problem is still there, it opens again'}, with your note.</p>
         {error && <p className="notice bad">{error}</p>}
         <div className="dialog-actions">
           <button type="button" className="ghost" onClick={onClose}>

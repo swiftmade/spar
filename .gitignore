@@ -6,3 +6,4 @@ dist
 coverage
 .impeccable/
 .DS_Store
+apps/server/open-source.json

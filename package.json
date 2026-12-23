@@ -1,6 +1,7 @@
 {
   "name": "spar",
   "private": true,
+  "license": "Apache-2.0",
   "packageManager": "pnpm@10.29.1",
   "engines": { "node": ">=24" },
   "scripts": {

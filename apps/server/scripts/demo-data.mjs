@@ -240,6 +240,18 @@ for (const [hostname, s] of Object.entries(SERVERS)) {
   store.apply(id, { ...results, findings: results.findings.filter(calm) }, FIRST, null);
 }
 
+// One finished pentest, with results in the form nuclei-output.ts gives them.
+const shopDomain = db.select().from(schema.domains).all().find((d) => d.hostname === 'shop.example');
+const result = (template, title, severity, path, x = {}) => ({ key: `${template}:${path}`, template, title, severity, at: `https://shop.example${path}`, found: [], description: null, impact: null, fix: null, references: [], cves: [], cwes: [], cvss: null, request: `curl 'https://shop.example${path}'`, ...x });
+const shopResults = [
+  ...(quiet ? [] : [result('CVE-2021-41773', 'Apache 2.4.49 - Path Traversal and Remote Code Execution', 'high', '/icons/.%2e/%2e%2e/%2e%2e/etc/passwd', { description: 'A flaw in how Apache HTTP Server 2.4.49 cleans up paths lets anyone read files outside the folders it should serve.', impact: 'Attackers can read configuration and source files, and with CGI turned on run commands on the server.', fix: 'Update Apache to 2.4.51 or later.', cves: ['CVE-2021-41773'], cwes: ['CWE-22'], cvss: 7.5, references: ['https://httpd.apache.org/security/vulnerabilities_24.html'] })]),
+  result('git-config', 'Git Configuration - Detect', 'medium', '/.git/config', { description: 'The .git folder of the site is public, so its source code can be downloaded.', fix: 'Block access to /.git on the web server, or deploy without it.', cwes: ['CWE-200'] }),
+  result('apache-server-status', 'Server Status Page - Detect', 'low', '/server-status', { description: 'Apache’s status page is public. It lists the requests being served, with visitors’ addresses.', fix: 'Allow /server-status from your own network only.' }),
+  result('apache-detect', 'Apache Detection', 'info', '/', { found: ['Apache/2.4.49'] }),
+  result('robots-txt', 'robots.txt endpoint', 'info', '/robots.txt'),
+];
+db.insert(schema.pentests).values({ assetId: shopDomain.assetId, hostname: 'shop.example', status: 'done', startedBy: 'demo@spar.test', requestedAt: ago(1), startedAt: ago(1), finishedAt: new Date(ago(1).getTime() + 9 * 60_000), percent: 100, requests: 11_846, templates: 7_423, templatesVersion: 'v10.5.4', results: shopResults }).run();
+
 db.insert(schema.explanations).values(Object.entries(EXPLAINED).map(([key, e]) => ({ key, ...e }))).run();
 
 const n = (t) => db.select().from(t).all().length;

@@ -563,6 +563,12 @@ function FindingDetail({ finding: f }: { finding: Finding }) {
           {d.severityNote && <p className="hint">{d.severityNote}</p>}
         </section>
       )}
+      {d.foundAt && (
+        <section>
+          <h3>Where it is</h3>
+          <p className="mono">{d.foundAt}</p>
+        </section>
+      )}
       {(d.snippet || d.locations) && (
         <section>
           <h3>Where it is</h3>

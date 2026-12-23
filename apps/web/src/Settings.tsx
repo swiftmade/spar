@@ -14,6 +14,9 @@ export function Settings() {
       <GitHub />
       <Alerts />
       <ClaudeKey />
+      <p className="hint settings-foot">
+        <a href="#/open-source">Open source licenses</a>
+      </p>
     </div>
   );
 }

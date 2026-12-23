@@ -1,9 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, gte, inArray, isNotNull, isNull, or, type SQL } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { DB, type Db } from '../db/db.module.js';
 import { assetProjects, assets, assetSources, type Finding, findings, type FindingStatus, ignoreRules, projects, type Severity, vulnerabilityIntel } from '../db/schema.js';
+import { type AutoReason, autoReason } from './auto-ignore.js';
 import { ruleKey, type IgnoreScope } from './ignore-rules.js';
-import { countIssues, describeIssue, SEVERITY_RANK } from './grouping.js';
+import { countIssues, describeIssue, groupIssues, SEVERITY_RANK } from './grouping.js';
 import { IntelService } from './intel.service.js';
 
 /**
@@ -20,7 +21,9 @@ export const UNASSIGNED = 'unassigned';
 /** Every asset: the issue queue spar opens on. */
 export const ALL = 'all';
 
-export type Decision = { action: 'ignore'; reason: string; scope: IgnoreScope; until: Date | null } | { action: 'fixed'; note?: string } | { action: 'reopen'; findings?: number[] };
+export type Decision = { action: 'ignore'; reason: string; scope: IgnoreScope; until: Date | null } | { action: 'fixed'; note?: string } | { action: 'reopen'; findings?: number[] } | { action: 'keep'; keep: boolean };
+/** Which issues a list shows. auto: open, but put aside by spar (auto-ignore.ts); `open` leaves those out. */
+export type IssueView = FindingStatus | 'auto';
 
 /** A finding nobody has decided anything about. Every decision starts from here, so nothing of an earlier one is left. */
 const UNDECIDED = { ignoredReason: null, justification: null, ignoredAt: null, ignoredUntil: null, ignoreRuleId: null, autoIgnored: false, fixedAt: null, markedFixedAt: null, fixedNote: null, reopenedAt: null };
@@ -41,8 +44,17 @@ export class IssuesService {
     );
   }
 
+  /** The issues of a view, and how many spar has put aside, by reason. */
+  page(scope: IssueScope, view: IssueView) {
+    const live = this.grouped(scope, 'open');
+    const aside = live.filter((i) => i.autoReason);
+    const autoIgnored: Partial<Record<AutoReason, number>> = {};
+    for (const i of aside) autoIgnored[i.autoReason!] = (autoIgnored[i.autoReason!] ?? 0) + 1;
+    return { issues: view === 'auto' ? aside : view === 'open' ? live.filter((i) => !i.autoReason) : this.grouped(scope, view), autoIgnored };
+  }
+
   /** Issues in scope, most urgent first: known exploited, then severity, then likelihood of exploitation. */
-  list(scope: IssueScope, status: FindingStatus) {
+  private grouped(scope: IssueScope, status: FindingStatus) {
     const rows = this.db
       .select({ finding: findings, assetName: assets.name, assetType: assets.type })
       .from(findings)
@@ -60,6 +72,7 @@ export class IssuesService {
           asset: { id: finding.assetId, name: assetName, type: assetType },
           projects: projectsOf.get(finding.attributedAssetId ?? finding.assetId) ?? [],
           isNew: isNews(finding),
+          aside: status === 'open' ? autoReason(finding, { host: assetType === 'host', knownExploited: i?.knownExploited ?? false, epss: i?.epss ?? null }) : null,
           knownExploited: i?.knownExploited ?? false,
           epss: i?.epss ?? null,
         };
@@ -83,6 +96,8 @@ export class IssuesService {
         projects: first.projects,
         /** Appeared in the last week, and not merely with its asset's first scan. */
         isNew: group.every((f) => f.isNew),
+        /** Why spar put it aside, when that holds for all of it. */
+        autoReason: group.every((f) => f.aside) ? first.aside : null,
         kind: first.kind,
         severity,
         title,
@@ -92,7 +107,7 @@ export class IssuesService {
         knownExploited: group.some((f) => f.knownExploited),
         epss: scores.length ? Math.max(...scores) : null,
         upgradeTo,
-        findings: group.map(({ projects: _, isNew: __, ...f }) => f),
+        findings: group.map(({ projects: _, isNew: __, aside: ___, ...f }) => f),
       };
     });
   }
@@ -137,19 +152,30 @@ export class IssuesService {
    */
   summary() {
     const membership = Map.groupBy(this.db.select().from(assetProjects).all(), (m) => m.assetId);
-    const open = this.db
+    const all = this.db
       .select({
         assetId: findings.assetId,
         attributedAssetId: findings.attributedAssetId,
         issueKey: findings.issueKey,
         severity: findings.severity,
+        kind: findings.kind,
+        file: findings.file,
+        vulnerabilityId: findings.vulnerabilityId,
+        keepOpen: findings.keepOpen,
+        dev: sql<number | null>`${findings.details} ->> 'dev'`,
+        fixedVersion: sql<string | null>`${findings.details} ->> 'fixedVersion'`,
+        assetType: assets.type,
         knownExploited: vulnerabilityIntel.knownExploited,
+        epss: vulnerabilityIntel.epss,
       })
       .from(findings)
+      .innerJoin(assets, eq(assets.id, findings.assetId))
       .leftJoin(vulnerabilityIntel, eq(vulnerabilityIntel.id, findings.vulnerabilityId))
       .where(eq(findings.status, 'open'))
       .all()
       .map((f) => ({ ...f, issueKey: `${f.assetId}:${f.issueKey}` }));
+    const aside = (f: (typeof all)[number]) => autoReason({ ...f, details: { dev: f.dev === 1, fixedVersion: f.fixedVersion } }, { host: f.assetType === 'host', knownExploited: !!f.knownExploited, epss: f.epss });
+    const open = groupIssues(all).filter((group) => !group.every(aside)).flat();
 
     const byProject = new Map<number | typeof UNASSIGNED, typeof open>();
     const byAsset = Map.groupBy(open, (f) => f.assetId);
@@ -188,7 +214,9 @@ export class IssuesService {
         .filter((t) => t.rows.length > 0);
       for (const { assetId, key, rows } of targets) {
         const members = inArray(findings.id, rows.map((f) => f.id));
-        if (decision.action === 'fixed') {
+        if (decision.action === 'keep') {
+          tx.update(findings).set({ keepOpen: decision.keep }).where(members).run();
+        } else if (decision.action === 'fixed') {
           tx.update(findings).set({ ...UNDECIDED, status: 'fixed', fixedAt: at, markedFixedAt: at, fixedNote: decision.note || null }).where(members).run();
         } else if (decision.action === 'reopen') {
           // Ignored with a rule: the rule goes, and everything it hid is back.

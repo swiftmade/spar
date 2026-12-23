@@ -27,6 +27,9 @@ Self-hosted: one Docker container with SQLite. Repository scans run in the user'
 - Each project says which licenses are a problem: how people get the software, plus its own allowed and not allowed licenses. A repository in several projects follows the strictest.
 - Every decision says what happened and can be undone. Marking fixed takes an optional note on how, shown again if a scan disagrees.
 - Issues can be ticked and ignored, marked fixed or reopened together. Marked fixed is checked by the next scan, which reopens what it still finds. Copies a prompt for the user's own AI coding agent.
+- Puts issues aside by itself, in a tab of their own, each with its reason: packages only used in development, code in tests, low or medium vulnerabilities with under 0.1% chance of exploitation (EPSS), and server packages without a released fix. Never leaked secrets, malware or anything exploited in the wild. One click moves an issue back for good.
+- An issue opens beside the list: what it means, whether it affects you, where your code imports the package or what brings it in (JavaScript, TypeScript, Python, Go), and how to fix it.
+- With a Claude key, explains each vulnerability in plain words, once, from the public advisory alone; no code is sent. Without one, it says so and shows the advisory.
 - Not built yet: fix pull requests written by Claude with the user's own key.
 - Money: free to self-host; enterprises will pay for extras (single sign-on, audit logs). Core Apache-2.0, license file still missing. The GitHub repository is still private.
 
@@ -37,7 +40,7 @@ Self-hosted: one Docker container with SQLite. Repository scans run in the user'
 - Colour must not hurt to look at: a page drenched in the app's lime was rejected.
 
 ## Evidence on Hand
-Demo data (apps/server/scripts/demo-data.mjs): 183 open issues, 32 fixes, 6 urgent. Real app screenshots. No customers, testimonials or benchmarks; never invent them.
+Demo data (apps/server/scripts/demo-data.mjs): 163 open issues, 34 auto-ignored, 5 urgent fixes. Real app screenshots. No customers, testimonials or benchmarks; never invent them.
 
 ## Product Principles
 - Say what needs doing, and stay quiet otherwise.

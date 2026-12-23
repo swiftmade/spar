@@ -1,10 +1,11 @@
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { LicenseRulesDialog } from './licenses';
 import { GitHubConnect } from './add';
-import { api, type AssetSummary, type AssetType, type Overview, type ProjectRef, type ProjectsPage } from './api';
+import { api, type AssetSummary, type AssetType, type AutoReason, type IssueView, type Overview, type ProjectRef, type ProjectsPage, type SeverityCounts } from './api';
 import { healthOfSummary, type HealthState } from './health';
 import { FixScope, type Focus, PLURAL, ScopeIssues } from './issues';
-import { ASSET_LABEL, AssetIcon, Counts, inline, Menu, Status } from './primitives';
+import { ASSET_LABEL, AssetIcon, Counts, inline, Menu, SEVERITIES, Status } from './primitives';
+import { AUTO_LABEL } from './panel';
 import { distinctAssets, useAction, useGitHub, useOverview, useProjects } from './queries';
 
 export function PageHeader({ title, sub, actions, crumb }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; crumb?: ReactNode }) {
@@ -24,7 +25,7 @@ export function PageHeader({ title, sub, actions, crumb }: { title: ReactNode; s
 /**
  * Home answers one question: does anything need me, and can I trust that answer? Alerts carry the news; this
  * is where someone decides to act or close the tab. So: a verdict, the few fixes behind it, what spar cannot
- * see (only if there is something), and one line for the week. It is no longer with fifty assets than with four.
+ * see (only if there is something), and the week in four numbers. It is no longer with fifty assets than with four.
  */
 export function HomePage() {
   const projects = useProjects();
@@ -34,7 +35,8 @@ export function HomePage() {
   if (!projects.data || !overview.data) return error ? <p className="notice bad">{error.message}</p> : <div className="page loading" />;
   const assets = distinctAssets(projects.data);
   if (assets.length === 0) return <Welcome githubConnected={!!github.data?.app} />;
-  const { urgent, open, week, alerts } = overview.data;
+  const { urgent, open, severities, autoIgnored, week, alerts } = overview.data;
+  const aside = (Object.entries(autoIgnored) as Array<[AutoReason, number]>).sort((a, b) => b[1] - a[1]);
   const blind = assets.filter((a) => healthOfSummary(a).state !== 'watching');
   const more = urgent.count - urgent.fixes.length;
 
@@ -71,10 +73,45 @@ export function HomePage() {
         </p>
       )}
       <BlindSpots blind={blind} total={assets.length} alerts={alerts} />
-      <p className="week">
-        This week: {week.new > 0 ? <a href="#/issues/new">{week.new} new</a> : 'nothing new'} · {week.fixed} fixed · <a href="#/issues">{open} open</a>
-      </p>
+      <ul className="stats">
+        <Stat href="#/issues" label="Open" n={open}>
+          <SeverityBar counts={severities} />
+        </Stat>
+        <Stat href="#/issues/new" label="New" n={week.new}>
+          this week
+        </Stat>
+        <Stat href="#/issues/fixed" label="Fixed" n={week.fixed}>
+          this week
+        </Stat>
+        <Stat href="#/issues/auto" label="Auto-ignored" n={aside.reduce((sum, [, n]) => sum + n, 0)}>
+          {aside.length ? `mostly ${AUTO_LABEL[aside[0][0]]}` : 'nothing put aside'}
+        </Stat>
+      </ul>
     </div>
+  );
+}
+
+function Stat({ href, label, n, children }: { href: string; label: string; n: number; children: ReactNode }) {
+  return (
+    <li>
+      <a href={href}>
+        <span className="stat-label">{label}</span>
+        <span className="stat-n">{n}</span>
+        <span className="hint">{children}</span>
+      </a>
+    </li>
+  );
+}
+
+function SeverityBar({ counts }: { counts: SeverityCounts }) {
+  const present = SEVERITIES.filter((s) => counts[s]);
+  const text = present.map((s) => `${counts[s]} ${s}`).join(', ');
+  return (
+    <span className="stat-bar" role="img" aria-label={text || 'none'} title={text}>
+      {present.map((s) => (
+        <span key={s} className={`sev-fill-${s}`} style={{ flexGrow: counts[s] }} />
+      ))}
+    </span>
   );
 }
 
@@ -132,13 +169,13 @@ function BlindSpots({ blind, total, alerts }: { blind: AssetSummary[]; total: nu
 }
 
 /** Every open issue, by fix, worst first. The overview links here with a filter on, and one fix open. */
-export function IssuesPage({ focus, openFix }: { focus: Focus; openFix: string | null }) {
+export function IssuesPage({ focus, view, openFix }: { focus: Focus; view: IssueView; openFix: string | null }) {
   const projects = useProjects();
   const assets = projects.data ? distinctAssets(projects.data) : [];
   return (
     <div className="page">
       <PageHeader title="Issues" sub={projects.data && `Across ${assets.length} ${assets.length === 1 ? 'asset' : 'assets'}`} />
-      <ScopeIssues scope="all" focus={focus} openFix={openFix} empty="Nothing open. spar keeps watching." />
+      <ScopeIssues scope="all" focus={focus} initialView={view} openFix={openFix} empty="Nothing open. spar keeps watching." />
     </div>
   );
 }

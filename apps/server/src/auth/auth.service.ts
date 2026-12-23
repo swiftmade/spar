@@ -22,6 +22,9 @@ export interface SessionUser {
   email: string;
 }
 
+/** Every email spar stores, looks up or keys a lockout by goes through this, so case and stray spaces never make two accounts or dodge a lockout. */
+export const normalizeEmail = (email: string) => email.trim().toLowerCase();
+
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
 const MAX_FAILED_LOGINS = 10;
@@ -44,7 +47,8 @@ export class AuthService {
   }
 
   /** Creates the first admin. Only possible while no user exists, and only with SPAR_SETUP_TOKEN. */
-  async setup(token: string, email: string, password: string): Promise<SessionUser> {
+  async setup(token: string, rawEmail: string, password: string): Promise<SessionUser> {
+    const email = normalizeEmail(rawEmail);
     if (!this.config.setupToken) {
       throw new ForbiddenException('SPAR_SETUP_TOKEN is not set on the server. Set it and restart spar.');
     }
@@ -59,7 +63,8 @@ export class AuthService {
     });
   }
 
-  async login(email: string, password: string): Promise<SessionUser> {
+  async login(rawEmail: string, password: string): Promise<SessionUser> {
+    const email = normalizeEmail(rawEmail);
     // Count the attempt before the (slow, async) password check, so parallel guesses cannot all
     // read the same count and slip past the limit.
     const now = Date.now();

@@ -148,8 +148,8 @@ function ClaudeKey() {
   };
   return (
     <Section
-      title="Fixes with Claude"
-      hint="Your Anthropic API key, for writing fixes. Stored encrypted; shown only as its last four characters."
+      title="Claude"
+      hint="Your Anthropic API key, for explaining vulnerabilities in plain words. Claude gets the public advisory and the package’s name, never your code. Each is written once, when someone first opens it. The key is stored encrypted."
       action={
         saved?.configured && (
           <button className="ghost small" disabled={remove.isPending} onClick={() => remove.mutate()}>

@@ -147,6 +147,8 @@ describe('advisories and alerts', () => {
     expect(await overview()).toEqual({
       urgent: { count: 0, fixes: [] },
       open: 2,
+      severities: expect.any(Object),
+      autoIgnored: {},
       week: { new: 0, fixed: 0 },
       alerts: { configured: true, declined: false, lastError: null },
     });

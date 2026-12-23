@@ -41,6 +41,7 @@ const schema = z.object({
   SPAR_OSV_URL: z.url().default('https://api.osv.dev/v1').transform(withoutTrailingSlash),
   SPAR_DEPS_DEV_URL: z.url().default('https://api.deps.dev').transform(withoutTrailingSlash),
   SPAR_EOL_URL: z.url().default('https://endoflife.date/api/v1').transform(withoutTrailingSlash),
+  SPAR_ANTHROPIC_URL: z.url().default('https://api.anthropic.com').transform(withoutTrailingSlash),
   SPAR_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(30).default(300),
   SPAR_SCANNER_BIN: z.string().default('spar-scan'),
   SPAR_DOMAIN_CHECK_HOURS: z.coerce.number().min(0).default(24),
@@ -74,6 +75,8 @@ export interface Config {
    * findings, dependencies are matched only by trivy, at scan time, and licenses come from lockfiles only.
    */
   vulnerabilityIntel: { kevUrl: string; epssUrl: string; eolUrl: string; osvUrl: string; depsDevUrl: string } | null;
+  /** Where explanations are written, with the key from Settings. Only called when there is one. */
+  anthropicUrl: string;
   /** The site scanner built from scanner/ (in the image: /usr/local/bin/spar-scan). */
   scannerBin: string;
   /** How often each verified domain is checked (SPAR_DOMAIN_CHECK_HOURS, default 24); 0 checks only on request. */
@@ -112,6 +115,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     timeZone: e.SPAR_TIMEZONE,
     pollIntervalMs: e.SPAR_POLL_INTERVAL_SECONDS * 1000,
     vulnerabilityIntel: e.SPAR_VULNERABILITY_INTEL === 'on' ? { kevUrl: e.SPAR_KEV_URL, epssUrl: e.SPAR_EPSS_URL, eolUrl: e.SPAR_EOL_URL, osvUrl: e.SPAR_OSV_URL, depsDevUrl: e.SPAR_DEPS_DEV_URL } : null,
+    anthropicUrl: e.SPAR_ANTHROPIC_URL,
     scannerBin: e.SPAR_SCANNER_BIN,
     domainCheckIntervalMs: e.SPAR_DOMAIN_CHECK_HOURS * 60 * 60 * 1000,
     dnsServer: e.SPAR_DNS_SERVER,

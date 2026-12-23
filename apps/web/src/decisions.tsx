@@ -13,8 +13,8 @@ interface Decision {
   save: () => Promise<unknown>;
   /** What happened, in the past tense. */
   done: string;
-  /** Can be taken back: only what this decision changed opens again. */
-  undo?: boolean;
+  /** Can be taken back. true: what this decision changed opens again. */
+  undo?: boolean | (() => Promise<unknown>);
   /** Some of the issue stays where it is, so its row does too. */
   partial?: boolean;
 }
@@ -63,8 +63,9 @@ export function DecisionsProvider({ children }: { children: ReactNode }) {
       const takeBack = async () => {
         dismiss();
         try {
-          await api.decide(targets(issues), { action: 'reopen', findings: issues.flatMap((i) => i.findings.map((f) => f.id)) });
-          say({ text: issues.length === 1 ? 'Undone. The issue is open again.' : `Undone. ${issues.length} issues are open again.` });
+          if (typeof undo === 'function') await undo();
+          else await api.decide(targets(issues), { action: 'reopen', findings: issues.flatMap((i) => i.findings.map((f) => f.id)) });
+          say({ text: typeof undo === 'function' ? 'Undone.' : issues.length === 1 ? 'Undone. The issue is open again.' : `Undone. ${issues.length} issues are open again.` });
           await refresh();
         } catch (e) {
           say({ text: `Could not undo: ${(e as Error).message}`, bad: true });

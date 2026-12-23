@@ -24,7 +24,7 @@ export class SettingsService {
     return { configured: key !== null, last4: key ? key.slice(-4) : null };
   }
 
-  /** The decrypted key, for the fix runner in a later milestone. */
+  /** The decrypted key, for explanations (explain.service.ts). */
   claudeKey(): string | null {
     return this.secret(CLAUDE_KEY);
   }

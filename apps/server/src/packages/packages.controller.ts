@@ -34,7 +34,7 @@ export class PackagesController {
       .where(eq(packages.assetId, id))
       .orderBy(asc(packages.name), asc(packages.version))
       .all()
-      .map(({ id, type, target, name, version, direct, licenses }) => ({ id, type, target, name, version, direct, licenses, copyleft: copyleftOf(licenses ?? [], osvEcosystem(type)) }));
+      .map(({ id, type, target, name, version, direct, dev, licenses }) => ({ id, type, target, name, version, direct, dev, licenses, copyleft: copyleftOf(licenses ?? [], osvEcosystem(type)) }));
   }
 
   @Get('assets/:id/sbom')

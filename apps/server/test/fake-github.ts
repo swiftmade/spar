@@ -68,6 +68,9 @@ export class FakeGitHub {
   /** OSV: advisories by id, and which ids affect `ecosystem|name|version`. */
   osvVulns: Record<string, { id: string; modified: string; [k: string]: unknown }> = {};
   osvAffects: Record<string, string[]> = {};
+  /** Anthropic's Messages API: what it was asked, with which key, and how it answers. */
+  claudeCalls: Array<{ key: string; body: any }> = [];
+  claude: (body: any) => [number, unknown] = () => [500, {}];
   /** deps.dev: licenses by `SYSTEM|name|version`, and every package it was asked about. */
   licenses: Record<string, Array<{ license: string; spdx: string }>> = {};
   licenseLookups: string[] = [];
@@ -164,6 +167,11 @@ export class FakeGitHub {
         this.licenseLookups.push(k);
         return { request, ...(this.licenses[k] ? { version: { versionKey: request.versionKey, licenseDetails: this.licenses[k] } } : {}) };
       }), nextPageToken: '' }];
+    }
+    if (method === 'POST' && path === '/anthropic/v1/messages') {
+      this.claudeCalls.push({ key: String(req.headers['x-api-key']), body });
+      const [status, answer] = this.claude(body);
+      return [status, answer];
     }
     if (method === 'POST' && path === '/osv/querybatch') {
       const queries = (body as { queries: Array<{ package: { ecosystem: string; name: string }; version: string }> }).queries;

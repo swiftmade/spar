@@ -4,6 +4,8 @@ import { SettingsService } from '../settings/settings.service.js';
 import { groupFixes, isUrgent } from './fixes.js';
 import { ALL, IssuesService } from './issues.service.js';
 
+const countBy = <T, K extends string>(items: T[], key: (item: T) => K) => Object.fromEntries([...Map.groupBy(items, key)].map(([k, list]) => [k, list.length])) as Partial<Record<K, number>>;
+
 /** Fixes shown before "n more"; a sixth is shown rather than linked to, as it takes the same room. */
 const SHOWN = 5;
 
@@ -21,12 +23,14 @@ export class OverviewController {
 
   @Get()
   get() {
-    const open = this.issues.list({ assets: this.issues.scopeOf(ALL) }, 'open');
+    const { issues: open, autoIgnored } = this.issues.page({ assets: this.issues.scopeOf(ALL) }, 'open');
     const urgent = groupFixes(open).filter(isUrgent);
     const { configured } = this.settings.alertWebhookStatus();
     return {
       urgent: { count: urgent.length, fixes: urgent.slice(0, urgent.length === SHOWN + 1 ? urgent.length : SHOWN).map(({ issues, ...fix }) => ({ ...fix, issueCount: issues.length })) },
       open: open.length,
+      severities: countBy(open, (i) => i.severity),
+      autoIgnored,
       week: { new: open.filter((i) => i.isNew).length, fixed: this.issues.fixedThisWeek() },
       alerts: { configured, declined: this.settings.alertsDeclined(), lastError: configured ? this.alerts.lastError : null },
     };

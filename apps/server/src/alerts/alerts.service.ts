@@ -6,6 +6,7 @@ import { alerts, assetProjects, assets, findings, projects, vulnerabilityIntel }
 import type { Applied } from '../scans/findings-store.js';
 import { describeIssue } from '../scans/grouping.js';
 import { IntelService } from '../scans/intel.service.js';
+import { autoReason } from '../scans/auto-ignore.js';
 import { IgnoreRulesService } from '../scans/ignore-rules.js';
 import { SerialQueue } from '../serial-queue.js';
 import { SettingsService } from '../settings/settings.service.js';
@@ -58,6 +59,10 @@ export class AlertsService {
         assetId: findings.assetId,
         fingerprint: findings.fingerprint,
         severity: findings.severity,
+        kind: findings.kind,
+        file: findings.file,
+        vulnerabilityId: findings.vulnerabilityId,
+        details: findings.details,
         exploited: vulnerabilityIntel.knownExploited,
       })
       .from(findings)
@@ -82,7 +87,7 @@ export class AlertsService {
     const rows: Array<typeof alerts.$inferInsert> = [];
     for (const f of notable) {
       const reasons: Reason[] = [];
-      if (f.severity === 'critical') reasons.push('critical');
+      if (f.severity === 'critical' && !autoReason(f, { host: false, knownExploited: !!f.exploited, epss: null })) reasons.push('critical');
       if (f.exploited) reasons.push('exploited');
       for (const reason of reasons) {
         if (recorded.has(`${f.assetId}\0${f.fingerprint}\0${reason}`)) continue;

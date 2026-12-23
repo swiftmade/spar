@@ -317,6 +317,8 @@ export const findings = sqliteTable(
     /** Set: ignored because it does not affect us, which goes in the VEX. Null: any other reason to ignore it. */
     justification: text('justification', { enum: JUSTIFICATIONS }),
     ignoredAt: integer('ignored_at', { mode: 'timestamp' }),
+    /** Someone wants to see it, whatever reason spar has to put it aside (scans/auto-ignore.ts). */
+    keepOpen: integer('keep_open', { mode: 'boolean' }).notNull().default(false),
     /** Ignored until then. On an open finding: that day has come. */
     ignoredUntil: integer('ignored_until', { mode: 'timestamp' }),
     /** The rule it is ignored with, which also covers what is found later. */
@@ -393,6 +395,12 @@ export const packages = sqliteTable(
     name: text('name').notNull(),
     version: text('version').notNull(),
     direct: integer('direct', { mode: 'boolean' }).notNull(),
+    /** Only used to build or test the software: not in its SBOM. */
+    dev: integer('dev', { mode: 'boolean' }).notNull().default(false),
+    /** For one the repository does not ask for itself: up to three ways it gets in, from a direct dependency down. */
+    via: text('via', { mode: 'json' }).$type<Array<Array<{ name: string; version: string }>>>(),
+    /** Where the code imports it (spar-action 1.3 and up). Null: not looked at. */
+    usedIn: text('used_in', { mode: 'json' }).$type<PackageUse>(),
     /** Its package URL, as trivy writes it: how an SBOM names a package. Null until a scan since spar kept them. */
     purl: text('purl'),
     /** SPDX ids or expressions where possible, else as the package words it. Null: not known. */
@@ -400,6 +408,29 @@ export const packages = sqliteTable(
   },
   (t) => [index('packages_asset').on(t.assetId)],
 );
+
+export interface PackageUse {
+  total: number;
+  /** The first few. */
+  places: Array<{ file: string; line: number }>;
+}
+
+/** What vulnerabilities mean, in plain words: written once for each, from its advisory (explain.service.ts). */
+export const explanations = sqliteTable('explanations', {
+  /** Vulnerability, ecosystem and package. */
+  key: text('key').primaryKey(),
+  advisory: text('advisory').notNull(),
+  explanation: text('explanation', { mode: 'json' }).$type<Explanation>(),
+  createdAt: createdAt(),
+});
+
+export interface Explanation {
+  headline: string;
+  what: string;
+  affected: string;
+  fix: string;
+  model: string;
+}
 
 /** Licenses looked up at deps.dev for packages whose lockfile does not say. An empty list: deps.dev does not know either. */
 export const packageLicenses = sqliteTable(

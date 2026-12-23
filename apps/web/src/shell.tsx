@@ -34,8 +34,8 @@ export function Routes() {
   if (project) return <ProjectPage key={project} project={project === 'unassigned' ? 'unassigned' : Number(project)} />;
   if (asset) return <AssetPage key={asset[1]} assetId={Number(asset[1])} tab={(asset[2] as 'issues' | 'packages' | 'details' | 'setup' | undefined) ?? null} />;
   if (hash === '#/assets') return <AssetsPage />;
-  const issues = /^#\/issues(?:\/(urgent|new)(?:\/(.+))?)?$/.exec(hash);
-  if (issues) return <IssuesPage key={hash} focus={(issues[1] as 'urgent' | 'new' | undefined) ?? null} openFix={issues[2] ? decodeURIComponent(issues[2]) : null} />;
+  const issues = /^#\/issues(?:\/(urgent|new|auto|fixed)(?:\/(.+))?)?$/.exec(hash);
+  if (issues) return <IssuesPage key={hash} focus={issues[1] === 'urgent' || issues[1] === 'new' ? issues[1] : null} view={issues[1] === 'auto' || issues[1] === 'fixed' ? issues[1] : 'open'} openFix={issues[2] ? decodeURIComponent(issues[2]) : null} />;
   if (hash === '#/settings') return <Settings />;
   return <HomePage />;
 }

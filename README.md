@@ -46,7 +46,7 @@ the volume must be writable by it.
 ## First run
 
 1. Open `SPAR_URL`, enter the setup token and create the admin account.
-2. Optionally add a Claude API key (used for fixes in a later release).
+2. Optionally add a Claude API key (explains vulnerabilities in plain words).
 3. **Connect GitHub.** spar creates a private GitHub App for this server through GitHub's
    [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest).
    Enter the organization that owns your repositories (or leave it empty for your personal account):

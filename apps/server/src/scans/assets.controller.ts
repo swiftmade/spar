@@ -18,7 +18,7 @@ const ignoreBody = issueBody.extend({
   /** Only these findings of the issue: some of a package's CVEs. */
   findings: z.array(z.number().int()).min(1, 'Pick at least one').max(1000).optional(),
 });
-const statusQuery = z.enum(FINDING_STATUSES).catch('open');
+const statusQuery = z.enum([...FINDING_STATUSES, 'auto']).catch('open');
 
 /** One asset's page: what it is, its projects, its latest scan, and every issue found on it. */
 @Controller('api/assets')
@@ -109,7 +109,7 @@ export class AssetsController {
       lastRun,
       pullRequests,
       intelError: this.intel.lastError,
-      issues: this.issues.list({ asset: id }, statusQuery.parse(status)),
+      ...this.issues.page({ asset: id }, statusQuery.parse(status)),
     };
   }
 

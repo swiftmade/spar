@@ -120,6 +120,7 @@ function Packages({ assetId }: { assetId: number }) {
                 <td>
                   {p.name}
                   {p.direct && <span className="hint"> direct</span>}
+                  {p.dev && <span className="hint"> development only</span>}
                 </td>
                 <td className="mono">{p.version}</td>
                 <td className={p.licenses ? undefined : 'hint'}>

@@ -13,6 +13,8 @@ const body = z.discriminatedUnion('action', [
     scope: z.enum(['issue', 'file', 'asset']).default('issue'),
     days: z.number().int().min(1).max(366).optional(),
   }),
+  /** Show it under Open whatever spar thinks, or let spar decide again. */
+  z.object({ action: z.literal('keep'), issues, keep: z.boolean() }),
   z.object({ action: z.literal('fixed'), issues, note: z.string().trim().max(2000).optional() }),
   /** findings: only these of the issues, to undo a decision without touching what was decided before it. */
   z.object({ action: z.literal('reopen'), issues, findings: z.array(z.number().int()).max(50_000).optional() }),

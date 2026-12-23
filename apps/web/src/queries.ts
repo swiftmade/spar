@@ -1,5 +1,5 @@
 import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type FindingStatus, type ProjectRef, type ProjectsPage } from './api';
+import { api, type IssueView, type ProjectRef, type ProjectsPage } from './api';
 
 /**
  * Server state lives in TanStack Query: one cache, one set of keys. Reads are `useQuery`; writes are
@@ -20,8 +20,8 @@ export const keys = {
   projects: ['projects'] as const,
   /** Under projects, so whatever changes findings refreshes it. */
   overview: ['projects', 'overview'] as const,
-  projectIssues: (project: ProjectRef, status: FindingStatus) => ['projects', project, 'issues', status] as const,
-  asset: (id: number, status: FindingStatus) => ['assets', id, status] as const,
+  projectIssues: (project: ProjectRef, status: IssueView) => ['projects', project, 'issues', status] as const,
+  asset: (id: number, status: IssueView) => ['assets', id, status] as const,
   packages: (id: number) => ['assets', id, 'packages'] as const,
   github: ['github'] as const,
   settings: ['settings'] as const,
@@ -37,12 +37,12 @@ export const useProjects = (refetchInterval?: Interval<Awaited<ReturnType<typeof
 /** An asset can be in several projects; here each is once. */
 export const distinctAssets = (page: ProjectsPage) => [...new Map([...page.unassigned.assets, ...page.projects.flatMap((p) => p.assets)].map((a) => [a.id, a])).values()];
 
-export const useProjectIssues = (project: ProjectRef, status: FindingStatus) =>
+export const useProjectIssues = (project: ProjectRef, status: IssueView) =>
   useQuery({ queryKey: keys.projectIssues(project, status), queryFn: () => api.projectIssues(project, status) });
 
 export const useOverview = () => useQuery({ queryKey: keys.overview, queryFn: api.overview });
 
-export const useAsset = (id: number, status: FindingStatus) =>
+export const useAsset = (id: number, status: IssueView) =>
   useQuery({ queryKey: keys.asset(id, status), queryFn: () => api.asset(id, status) });
 
 export const usePackages = (assetId: number) => useQuery({ queryKey: keys.packages(assetId), queryFn: () => api.packages(assetId) });

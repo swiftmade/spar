@@ -10,6 +10,8 @@ export interface SbomPackage {
   name: string;
   version: string;
   direct: boolean;
+  /** Only used to build or test: left out, since an SBOM says what ships. */
+  dev?: boolean;
   purl: string | null;
   licenses: string[] | null;
 }
@@ -67,6 +69,7 @@ export function buildSbom(subject: { name: string; repository?: SbomRepository; 
   const components = new Map<string, { package: SbomPackage; locations: Set<string> }>();
   for (const r of repositories) {
     for (const p of r.packages ?? []) {
+      if (p.dev) continue;
       const ref = refOf(p);
       const entry = components.get(ref) ?? { package: p, locations: new Set<string>() };
       entry.locations.add(single ? p.target : `${r.name}/${p.target}`);
@@ -99,7 +102,7 @@ export function buildSbom(subject: { name: string; repository?: SbomRepository; 
     ],
     dependencies: [
       ...(single ? [] : [{ ref: root['bom-ref'], dependsOn: repositories.map((r) => `repository:${r.name}`) }]),
-      ...repositories.filter((r) => r.packages).map((r) => ({ ref: `repository:${r.name}`, dependsOn: [...new Set(r.packages!.filter((p) => p.direct).map(refOf))].sort() })),
+      ...repositories.filter((r) => r.packages).map((r) => ({ ref: `repository:${r.name}`, dependsOn: [...new Set(r.packages!.filter((p) => p.direct && !p.dev).map(refOf))].sort() })),
     ],
     compositions: [
       ...(scanned.length ? [{ aggregate: 'incomplete', dependencies: scanned }] : []),

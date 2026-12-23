@@ -20,7 +20,7 @@ const licensesBody = z
   .object({ use: z.enum(LICENSE_USES), allowed: licenseList, denied: licenseList })
   .refine((b) => !b.allowed.some((l) => b.denied.includes(l)), 'A license cannot be both allowed and not allowed.');
 const projectBody = z.object({ name: z.string().trim().min(1, 'Give the project a name').max(80) });
-const statusQuery = z.enum(FINDING_STATUSES).catch('open');
+const statusQuery = z.enum([...FINDING_STATUSES, 'auto']).catch('open');
 const projectParam = z.union([z.literal(UNASSIGNED), z.literal(ALL), z.coerce.number().int().positive()]);
 
 /** Projects: what teams care about, and the assets behind each. An asset can be in several projects, or none. */
@@ -175,8 +175,8 @@ export class ProjectsController {
     const scope = parsed.data;
     const project = typeof scope === 'number' ? this.db.select({ id: projects.id, name: projects.name }).from(projects).where(eq(projects.id, scope)).get() : null;
     if (typeof scope === 'number' && !project) throw new NotFoundException();
-    const issues = this.issues.list({ assets: this.issues.scopeOf(scope) }, statusQuery.parse(status));
-    return { project: project ?? null, issues, fixes: groupFixes(issues) };
+    const { issues, autoIgnored } = this.issues.page({ assets: this.issues.scopeOf(scope) }, statusQuery.parse(status));
+    return { project: project ?? null, issues, autoIgnored, fixes: groupFixes(issues) };
   }
 
   private unique<T>(write: () => T): T {

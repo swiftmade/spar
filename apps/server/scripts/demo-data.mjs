@@ -46,6 +46,8 @@ db.insert(schema.vulnerabilityIntel)
   .values(['CVE-2023-4863', 'CVE-2021-44228'].map((id) => ({ id, epss: 0.94, epssPercentile: 0.99, knownExploited: true, updatedAt: new Date() })))
   .run();
 
+db.insert(schema.vulnerabilityIntel).values([['CVE-2024-47764', 0.0004], ['CVE-2021-23337', 0.012], ['CVE-2024-28849', 0.0026]].map(([id, epss]) => ({ id, epss, epssPercentile: 0.1, updatedAt: new Date() }))).run();
+
 const PROJECTS = {
   Shop: ['shop-web', 'shop-api', 'shop-worker', 'shop-ios'],
   Admin: ['admin-web', 'admin-api', 'design-system'],
@@ -70,6 +72,9 @@ const NPM = [
   ['semver', '7.3.8', '7.5.2', 'CVE-2022-25883', 'high', 'semver vulnerable to Regular Expression Denial of Service', 0.7],
   ['express', '4.18.2', '4.19.2', 'CVE-2024-29041', 'medium', 'Express.js Open Redirect in malformed URLs', 0.5],
   ['ip', '1.1.8', null, 'CVE-2024-29415', 'high', 'ip SSRF improper categorization in isPublic', 0.25],
+  ['cookie', '0.5.0', '0.7.0', 'CVE-2024-47764', 'low', 'cookie accepts cookie name, path, and domain with out of bounds characters', 0.5],
+  ['vite', '5.2.0', '5.2.14', 'CVE-2024-45811', 'medium', 'Vite\'s `server.fs.deny` is bypassed when using `?import&raw`', 0.5, true],
+  ['braces', '3.0.2', '3.0.3', 'CVE-2024-4068', 'high', 'Uncontrolled resource consumption in braces', 0.6, true],
 ];
 const PIP = [
   ['pillow', '9.5.0', '10.0.1', 'CVE-2023-4863', 'high', 'libwebp: OOB write in BuildHuffmanTable', 0.6],
@@ -85,6 +90,23 @@ const REST = {
   pom: [['org.slf4j:slf4j-api', '2.0.13', 'MIT'], ['com.google.guava:guava', '33.2.1-jre', 'Apache-2.0']],
 };
 const COPYLEFT = { labels: ['pip', 'PyMuPDF', '1.24.7', 'AGPL-3.0-only'], invoices: ['npm', 'itext7', '8.0.0', 'AGPL-3.0-only'], reports: ['pip', 'PyQt5', '5.15.11', 'GPL-3.0-only'] };
+/** What brings in the packages no repository asks for itself, and where the code imports the rest. */
+const BROUGHT_IN = { 'follow-redirects': [['axios', '1.5.0']], semver: [['jsonwebtoken', '9.0.0']], ip: [['socks-proxy-agent', '8.0.2'], ['socks', '2.7.1']], minimist: [['mkdirp', '0.5.5']], cookie: [['express', '4.18.2']], braces: [['chokidar', '3.6.0']] };
+const IMPORTED = { lodash: ['src/orders/total.ts:3', 'src/orders/filters.ts:1', 'src/reports/group.ts:2'], axios: ['src/payments/client.ts:1', 'src/shipping/rates.ts:4'], express: ['src/server.ts:1'], next: ['src/middleware.ts:1', 'src/app/layout.tsx:2', 'src/app/page.tsx:1', 'src/app/cart/page.tsx:1', 'src/app/cart/actions.ts:3', 'src/lib/session.ts:2'], django: ['shop/models.py:1', 'shop/views.py:3'], pillow: ['media/thumbnails.py:5'], jsonwebtoken: ['src/auth/token.ts:1'] };
+const used = (name) => ({ total: IMPORTED[name]?.length ?? 0, places: (IMPORTED[name] ?? []).map((at) => ({ file: at.split(':')[0], line: Number(at.split(':')[1]) })) });
+const DEV = new Set(NPM.filter((k) => k[7]).map((k) => k[0]));
+/** Written for the demo in the form Claude's take. The key is what explain.service.ts looks them up by. */
+const EXPLAINED = {
+  'CVE-2021-23337|npm|lodash': {
+    advisory: '### Impact\n\n`lodash` versions before 4.17.21 are vulnerable to command injection through the `template` function.\n\n### Patches\n\nFixed in 4.17.21.',
+    explanation: { headline: 'Attackers can run code on your server through lodash templates', what: 'lodash’s `_.template` turns text into a function and runs it. Someone who controls the template’s options can slip their own code into that function.', affected: 'You are affected if your code calls `_.template` with options that come from users. If you only use other lodash functions, this one does not reach you.', fix: 'Until you upgrade, do not pass user input to `_.template`.', model: 'demo' },
+  },
+  'CVE-2024-28849|npm|follow-redirects': {
+    advisory: 'When using axios, its dependency follow-redirects only clears the authorization header during a cross-domain redirect, but allows the `proxy-authentication` header, which contains credentials too.\n\n## Steps To Reproduce & PoC\n\nSee the [advisory](https://github.com/advisories/GHSA-cxjh-pqwp-8mfp).\n\n```\nconst axios = require("axios");\n```\n\n### Impact\n\nThis vulnerability may lead to credentials leak.',
+    explanation: { headline: 'Your proxy password can be sent to another website', what: 'When a request is redirected to a different site, follow-redirects removes the `Authorization` header but keeps `Proxy-Authorization`. The site at the other end then sees your proxy’s user name and password.', affected: 'You are affected if your server sends requests through a proxy that needs a password, and the address it calls can redirect elsewhere.', fix: 'axios brings it in, so updating axios usually updates it too.', model: 'demo' },
+  },
+  'CVE-2023-45857|npm|axios': { advisory: 'An issue discovered in Axios 0.8.1 through 1.5.1 inadvertently reveals the confidential XSRF-TOKEN stored in cookies by including it in the HTTP header X-XSRF-TOKEN for every request made to any host, allowing attackers to view sensitive information.' },
+};
 const purl = (type, name, version) => `pkg:${{ npm: 'npm', pip: 'pypi', pom: 'maven' }[type]}/${name.replace('@', '%40').replace(':', '/')}@${version}`;
 const CODE = [
   ['spar.js.sql-string-building', 'A SQL query is built from strings.', 'high'],
@@ -95,10 +117,10 @@ const CODE = [
 const finding = (f) => ({ file: null, line: null, vulnerabilityId: null, details: {}, ...f, issueKey: issueKeyFor({ file: null, details: {}, ...f }) });
 const calm = (f) => !quiet || (f.severity !== 'critical' && !['CVE-2023-4863', 'CVE-2021-44228'].includes(f.vulnerabilityId));
 
-function dependency(type, target, [pkg, installed, fixed, cve, severity, title]) {
+function dependency(type, target, [pkg, installed, fixed, cve, severity, title, , dev]) {
   return finding({
     fingerprint: `dependency:${type}:${target}:${pkg}:${cve}`, kind: 'dependency', tool: 'osv', ruleId: cve, title, severity, file: target, vulnerabilityId: cve,
-    details: { ecosystem: type, package: pkg, installedVersion: installed, fixedVersion: fixed, url: `https://osv.dev/vulnerability/${cve}` },
+    details: { ecosystem: type, package: pkg, installedVersion: installed, fixedVersion: fixed, ...(dev ? { dev: true } : {}), url: `https://osv.dev/vulnerability/${cve}` },
   });
 }
 
@@ -134,6 +156,7 @@ for (const [project, repos] of Object.entries(PROJECTS)) {
         if (chance(0.25)) findings.push(finding({ fingerprint: `code:${ruleId}:src/${repo}.js:1`, kind: 'code', tool: 'opengrep', ruleId, title, severity, file: 'src/index.js', line: 12 + Math.floor(rand() * 200), details: { message: title } }));
       }
     }
+    if (type === 'npm' && chance(0.3)) findings.push(finding({ fingerprint: 'code:spar.js.eval-with-expression:test/helpers.js:1', kind: 'code', tool: 'opengrep', ruleId: 'spar.js.eval-with-expression', title: 'eval() runs whatever string it is given.', severity: 'high', file: 'test/helpers.js', line: 18, details: { message: 'eval() runs whatever string it is given. If any part comes from user input, this is code injection.', snippet: 'return eval(source);' } }));
     if (['billing-api', 'invoices'].includes(repo)) {
       const file = 'config/.env';
       findings.push(finding({ fingerprint: `secret:stripe-access-token:${'c'.repeat(64)}`, kind: 'secret', tool: 'gitleaks', ruleId: 'stripe-access-token', title: 'Stripe Access Token', severity: 'high', file, line: 4, details: { locations: [{ file, line: 4 }] } }));
@@ -141,8 +164,9 @@ for (const [project, repos] of Object.entries(PROJECTS)) {
     const inventory = [
       ...findings.filter((f) => f.kind === 'dependency').map((f) => [f.details.package, f.details.installedVersion, type === 'pom' ? 'Apache-2.0' : 'MIT']),
       ...REST[type],
+      ...(type === 'npm' ? [['jsonwebtoken', '9.0.0', 'MIT']] : []),
       ...(COPYLEFT[repo]?.[0] === type ? [COPYLEFT[repo].slice(1)] : []),
-    ].map(([name, version, license], i) => ({ type, target, name, version, direct: i % 2 === 0, purl: purl(type, name, version), licenses: license ? [license] : null }));
+    ].map(([name, version, license], i) => ({ type, target, name, version, direct: type === 'npm' ? !BROUGHT_IN[name] : i % 2 === 0, dev: DEV.has(name), via: BROUGHT_IN[name] ? [[...BROUGHT_IN[name], [name, version]].map(([n, v]) => ({ name: n, version: v }))] : null, usedIn: type === 'pom' ? null : used(name), purl: purl(type, name, version), licenses: license ? [license] : null }));
     findings.push(...copyleftFindings(inventory));
     twoLooks(id, findings, ['trivy', 'osv', 'licenses', 'opengrep', 'gitleaks'], inventory);
     db.insert(schema.scanRuns).values({ id: repoId, assetId: id, event: 'push', branch: 'main', headSha: 'demo', htmlUrl: `https://github.com/acme/${repo}/actions`, status: 'ingested', findingCount: findings.length, completedAt: LATEST }).run();
@@ -215,6 +239,8 @@ for (const [hostname, s] of Object.entries(SERVERS)) {
   const results = evaluate(report, new Map([['ubuntu', []]]));
   store.apply(id, { ...results, findings: results.findings.filter(calm) }, FIRST, null);
 }
+
+db.insert(schema.explanations).values(Object.entries(EXPLAINED).map(([key, e]) => ({ key, ...e }))).run();
 
 const n = (t) => db.select().from(t).all().length;
 console.log(`${n(schema.projects)} projects, ${n(schema.assets)} assets, ${n(schema.findings)} findings${quiet ? ' (quiet)' : ''}`);

@@ -19,6 +19,8 @@ import { LicensesService } from './licenses/licenses.service.js';
 import { PackagesController } from './packages/packages.controller.js';
 import { AlertsService } from './alerts/alerts.service.js';
 import { DomainsController } from './domains/domains.controller.js';
+import { ExplainController } from './explain/explain.controller.js';
+import { ExplainService } from './explain/explain.service.js';
 import { EolService } from './hosts/eol.service.js';
 import { AgentController, HostsController } from './hosts/hosts.controller.js';
 import { HostsService } from './hosts/hosts.service.js';
@@ -54,7 +56,7 @@ export class AppModule {
     return {
       module: AppModule,
       imports: [CoreModule.forRoot(config), DbModule, ...web],
-      controllers: [HealthController, AuthController, SettingsController, GitHubController, AssetsController, IssuesController, PackagesController, ProjectsController, OverviewController, DomainsController, HostsController, AgentController],
+      controllers: [HealthController, AuthController, SettingsController, GitHubController, AssetsController, IssuesController, PackagesController, ProjectsController, OverviewController, DomainsController, HostsController, AgentController, ExplainController],
       providers: [
         AuthService,
         SettingsService,
@@ -74,6 +76,7 @@ export class AppModule {
         AlertsService,
         FreshnessService,
         EolService,
+        ExplainService,
         { provide: APP_GUARD, useClass: SessionGuard },
       ],
     };

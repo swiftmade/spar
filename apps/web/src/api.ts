@@ -2,6 +2,11 @@ export type SetupStatus = 'pending' | 'pr_open' | 'installed' | 'pr_closed';
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
 export type SeverityCounts = Partial<Record<Severity, number>>;
 export type FindingStatus = 'open' | 'fixed' | 'ignored';
+/** What a list shows. auto: open, but put aside by spar; `open` leaves those out. */
+export type IssueView = FindingStatus | 'auto';
+/** Why spar puts an issue aside by itself (server: auto-ignore.ts). */
+export type AutoReason = 'dev' | 'test' | 'unlikely' | 'no-fix';
+export type AutoIgnored = Partial<Record<AutoReason, number>>;
 /** Why a vulnerability does not affect us, in CycloneDX's terms; in ours in JUSTIFICATION_LABEL (issues.tsx). */
 export type Justification =
   | 'code_not_present'
@@ -95,6 +100,9 @@ export interface Finding {
     aiPrompt?: string;
   };
   status: FindingStatus;
+  vulnerabilityId: string | null;
+  /** Someone moved it back to Open, against spar’s reasons to put it aside. */
+  keepOpen: boolean;
   /** On an open finding: what was said about the package's previous version. */
   ignoredReason: string | null;
   /** Ignored until then; on an open finding, that day has come. */
@@ -122,6 +130,8 @@ export interface Issue {
   key: string;
   asset: { id: number; name: string; type: AssetType };
   projects: Array<{ id: number; name: string }>;
+  /** Set when spar put it aside. */
+  autoReason: AutoReason | null;
   /** Appeared in the last week, and not merely with its asset's first scan. */
   isNew: boolean;
   kind: Finding['kind'];
@@ -178,6 +188,8 @@ export interface Overview {
   /** Fixes for critical issues and those exploited in the wild: how many, and the first few. */
   urgent: { count: number; fixes: Array<Omit<Fix, 'issues'> & { issueCount: number }> };
   open: number;
+  severities: SeverityCounts;
+  autoIgnored: AutoIgnored;
   week: { new: number; fixed: number };
   alerts: { configured: boolean; declined: boolean; lastError: string | null };
 }
@@ -205,6 +217,26 @@ export interface AssetPage {
   pullRequests: Array<{ number: number; url: string; newCount: number; fixedCount: number; updatedAt: string }>;
   intelError: string | null;
   issues: Issue[];
+  autoIgnored: AutoIgnored;
+}
+
+export interface Explained {
+  explanation: { headline: string; what: string; affected: string; fix: string } | null;
+  /** The advisory's own text, as markdown. */
+  advisory: string | null;
+  missing: 'key' | 'advisory' | 'failed' | null;
+  error?: string;
+}
+
+/** How a package gets into a repository, and where the code imports it or what brings it in. */
+export interface Usage {
+  direct: boolean;
+  dev: boolean;
+  via: Array<Array<{ name: string; version: string }>>;
+  /** By package name; missing where spar did not look. */
+  usedIn: Record<string, { total: number; places: Array<{ file: string; line: number }> }>;
+  /** Where the files are on GitHub. */
+  source: string | null;
 }
 
 /** A package in one of a repository's lockfiles. */
@@ -217,6 +249,8 @@ export interface Package {
   name: string;
   version: string;
   direct: boolean;
+  /** Only used to build or test: not in the SBOM. */
+  dev: boolean;
   /** Null: not known. */
   licenses: string[] | null;
   /** What the license can ask of your own code: when used over a network (AGPL), or when distributed (GPL). */
@@ -319,18 +353,21 @@ export const api = {
   deleteProject: (id: number) => call('DELETE', `/api/projects/${id}`),
   addToProject: (projectId: number, assetId: number) => call('PUT', `/api/projects/${projectId}/assets/${assetId}`),
   removeFromProject: (projectId: number, assetId: number) => call('DELETE', `/api/projects/${projectId}/assets/${assetId}`),
-  projectIssues: (project: ProjectRef, status: FindingStatus) =>
-    call<{ project: { id: number; name: string } | null; issues: Issue[]; fixes: Fix[] }>('GET', `/api/projects/${project}/issues?status=${status}`),
+  /** What a vulnerability means. Slow the first time: Claude writes it then. */
+  explain: (findingId: number) => call<Explained>('POST', `/api/findings/${findingId}/explain`, {}),
+  usage: (assetId: number, name: string, version: string, file: string) => call<Usage | null>('GET', `/api/assets/${assetId}/usage?${new URLSearchParams({ package: name, version, file })}`),
+  projectIssues: (project: ProjectRef, status: IssueView) =>
+    call<{ project: { id: number; name: string } | null; issues: Issue[]; fixes: Fix[]; autoIgnored: AutoIgnored }>('GET', `/api/projects/${project}/issues?status=${status}`),
   overview: () => call<Overview>('GET', '/api/overview'),
 
-  asset: (id: number, status: FindingStatus) => call<AssetPage>('GET', `/api/assets/${id}?status=${status}`),
+  asset: (id: number, status: IssueView) => call<AssetPage>('GET', `/api/assets/${id}?status=${status}`),
   packages: (assetId: number) => call<Package[]>('GET', `/api/assets/${assetId}/packages`),
   scanAsset: (id: number) => call('POST', `/api/assets/${id}/scan`),
   /** Acts on a whole issue: every finding in it (a package's CVEs share one decision). */
   releases: (assetId: number) => call<Release[]>('GET', `/api/assets/${assetId}/releases`),
   scanRelease: (assetId: number, id: number) => call('POST', `/api/assets/${assetId}/releases/${id}/scan`),
   /** One decision about many issues, on any assets. */
-  decide: (issues: Array<{ assetId: number; key: string }>, decision: ({ action: 'ignore' } & Ignore) | { action: 'fixed'; note?: string } | { action: 'reopen'; findings?: number[] }) => call<{ changed: number }>('POST', '/api/issues', { issues, ...decision }),
+  decide: (issues: Array<{ assetId: number; key: string }>, decision: ({ action: 'ignore' } & Ignore) | { action: 'fixed'; note?: string } | { action: 'reopen'; findings?: number[] } | { action: 'keep'; keep: boolean }) => call<{ changed: number }>('POST', '/api/issues', { issues, ...decision }),
   /** The vulnerabilities given do not affect us, and why: goes in the VEX. */
   notAffected: (assetId: number, key: string, body: { reason: string; justification: Justification; findings: number[] }) => call('POST', `/api/assets/${assetId}/issues/ignore`, { key, ...body }),
 

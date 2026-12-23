@@ -166,7 +166,7 @@ type NamedPolicy = LicensePolicy & { project: string | null };
 export function copyleftFindings(inventory: InventoryPackage[], policies: NamedPolicy[] = [{ project: null, ...DEFAULT_POLICY }]): NormalizedFinding[] {
   const out = new Map<string, NormalizedFinding>();
   for (const p of inventory) {
-    if (!p.licenses?.length) continue;
+    if (!p.licenses?.length || p.dev) continue; // what never ships asks nothing of what does
     const ecosystem = osvEcosystem(p.type);
     const { project, verdict } = policies.map((policy) => ({ project: policy.project, verdict: verdictOf(p.licenses!, ecosystem, policy) })).reduce((a, b) => (rankOf(b.verdict) > rankOf(a.verdict) ? b : a));
     if (!verdict) continue;

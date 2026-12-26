@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, type AutoReason, type Finding, type Issue, type Usage } from './api';
 import { inline, Prose, Sev } from './primitives';
+import { fixState, shortList } from './vulnerabilities';
 
 export const AUTO_LABEL: Record<AutoReason, string> = {
   dev: 'development only',
@@ -63,13 +64,32 @@ export function VulnerabilityDetail({ issue }: { issue: Issue }) {
   const explained = useQuery({ queryKey: ['explanations', finding.id], queryFn: () => api.explain(finding.id), staleTime: Infinity, retry: false, enabled: !!finding.vulnerabilityId });
   const e = explained.data?.explanation;
   const many = issue.findings.length > 1;
+  const { listed, rest } = shortList(issue.findings);
+  const upgrade = (
+    <p>
+      {issue.upgradeTo ? (
+        <>
+          Upgrade <code>{String(finding.details.package)}</code> from {finding.details.installedVersion} to <code>{issue.upgradeTo}</code>
+          {many ? `, which fixes all ${issue.findings.length}.` : '.'}
+        </>
+      ) : (
+        fixState(issue.findings)
+      )}
+    </p>
+  );
   return (
     <>
+      {rest && (
+        <section>
+          <h3>How to fix it</h3>
+          {upgrade}
+        </section>
+      )}
       {many && (
         <section>
           <h3>{issue.findings.length} vulnerabilities</h3>
           <ul className="vuln-tabs">
-            {issue.findings.map((f) => (
+            {listed.map((f) => (
               <li key={f.id}>
                 <button aria-pressed={f.id === finding.id} className={f.id === finding.id ? 'on' : ''} onClick={() => setChosen(f.id)}>
                   <Sev severity={f.severity} />
@@ -81,6 +101,7 @@ export function VulnerabilityDetail({ issue }: { issue: Issue }) {
               </li>
             ))}
           </ul>
+          {rest && <p className="hint">{rest}</p>}
         </section>
       )}
       <section>
@@ -106,22 +127,13 @@ export function VulnerabilityDetail({ issue }: { issue: Issue }) {
         </section>
       )}
       <WhereUsed issue={issue} />
-      <section>
-        <h3>How to fix it</h3>
-        <p>
-          {issue.upgradeTo ? (
-            <>
-              Upgrade <code>{String(finding.details.package)}</code> from {finding.details.installedVersion} to <code>{issue.upgradeTo}</code>
-              {many ? `, which fixes all ${issue.findings.length}.` : '.'}
-            </>
-          ) : many ? (
-            'At least one of them has no fixed version yet.'
-          ) : (
-            'There is no fixed version yet.'
-          )}
-        </p>
-        {e?.fix && <p>{inline(e.fix)}</p>}
-      </section>
+      {(!rest || e?.fix) && (
+        <section>
+          <h3>{rest ? 'Fixing this one' : 'How to fix it'}</h3>
+          {!rest && upgrade}
+          {e?.fix && <p>{inline(e.fix)}</p>}
+        </section>
+      )}
       {explained.data?.advisory && (
         <details className="advisory">
           <summary>The original advisory</summary>

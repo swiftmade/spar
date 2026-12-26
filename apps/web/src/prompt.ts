@@ -1,5 +1,6 @@
 import type { Finding, Issue } from './api';
 import { ASSET_LABEL } from './primitives';
+import { fixState, shortList } from './vulnerabilities';
 
 /** A code block nothing inside can close. */
 function fence(text: string): string {
@@ -26,11 +27,13 @@ function section(issue: Issue, n: number): string {
   const lines = [`### ${n}. ${issue.title}`, `- Severity: ${issue.severity}${issue.knownExploited ? ', exploited in the wild' : ''}`];
   if (issue.file) lines.push(`- File: ${issue.file}${issue.line ? `:${issue.line}` : ''}`);
   if (issue.kind === 'dependency') {
+    const { listed, rest } = shortList(issue.findings);
     lines.push(
       `- Package: ${first.details.package} ${first.details.installedVersion ?? ''}`.trimEnd(),
-      issue.upgradeTo ? `- Upgrade to: ${issue.upgradeTo} or later, which fixes everything below` : '- At least one vulnerability has no fixed version yet',
+      issue.upgradeTo ? `- Upgrade to: ${issue.upgradeTo} or later, which fixes ${issue.findings.length === 1 ? 'it' : `all ${issue.findings.length}`}` : `- ${fixState(issue.findings)}`,
       '- Vulnerabilities:',
-      ...issue.findings.map((f) => `  - ${f.ruleId} (${f.severity}${f.knownExploited ? ', exploited' : ''}${f.details.fixedVersion ? `, fixed in ${f.details.fixedVersion}` : ', no fix yet'}): ${f.title}${f.details.url ? ` ${f.details.url}` : ''}`),
+      ...listed.map((f) => `  - ${f.ruleId} (${f.severity}${f.knownExploited ? ', exploited' : ''}${f.details.fixedVersion ? `, fixed in ${f.details.fixedVersion}` : ', no fix yet'}): ${f.title}${f.details.url ? ` ${f.details.url}` : ''}`),
+      ...(rest ? [`  - ${rest}`] : []),
     );
   } else {
     lines.push(...describe(first));

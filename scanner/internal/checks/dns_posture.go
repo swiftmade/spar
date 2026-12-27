@@ -40,6 +40,11 @@ func (c spfCheck) Run(ctx context.Context, sc *scancore.ScanContext) (scancore.C
 	if sc.Recon == nil {
 		return scancore.CheckResult{Skipped: true, SkipReason: "no recon data"}, nil
 	}
+	for _, record := range []string{"TXT", "MX"} {
+		if msg := sc.Recon.DNS.Errors[record]; msg != "" {
+			return scancore.CouldNotLook("spf lookup: " + msg), nil
+		}
+	}
 
 	var spf string
 	for _, txt := range sc.Recon.DNS.TXT {
@@ -111,7 +116,11 @@ func (c dmarcCheck) Run(ctx context.Context, sc *scancore.ScanContext) (scancore
 	records, err := sc.DNS.TXT(ctx, "_dmarc."+host)
 	if err != nil {
 		// Treat resolver error as a skip — we don't know if DMARC exists.
-		return scancore.CheckResult{Skipped: true, SkipReason: "dmarc lookup: " + err.Error()}, nil
+		return scancore.CouldNotLook("dmarc lookup: " + err.Error()), nil
+	}
+	// Nor whether the domain does mail, which decides if a missing policy is a problem.
+	if msg := sc.Recon.DNS.Errors["MX"]; msg != "" {
+		return scancore.CouldNotLook("mx lookup: " + msg), nil
 	}
 
 	var record string
@@ -187,7 +196,7 @@ func (c caaCheck) Run(_ context.Context, sc *scancore.ScanContext) (scancore.Che
 		return scancore.CheckResult{Skipped: true, SkipReason: "no recon data"}, nil
 	}
 	if msg, ok := sc.Recon.DNS.Errors["CAA"]; ok && msg != "" {
-		return scancore.CheckResult{Skipped: true, SkipReason: "caa lookup: " + msg}, nil
+		return scancore.CouldNotLook("caa lookup: " + msg), nil
 	}
 	host := hostOnly(sc.TargetHost)
 	caas := sc.Recon.DNS.CAA
@@ -240,7 +249,7 @@ func (c dnssecCheck) Run(_ context.Context, sc *scancore.ScanContext) (scancore.
 		return scancore.CheckResult{Skipped: true, SkipReason: "no recon data"}, nil
 	}
 	if msg, ok := sc.Recon.DNS.Errors["DNSSEC"]; ok && msg != "" {
-		return scancore.CheckResult{Skipped: true, SkipReason: "dnssec lookup: " + msg}, nil
+		return scancore.CouldNotLook("dnssec lookup: " + msg), nil
 	}
 
 	st := sc.Recon.DNS.DNSSEC

@@ -26,9 +26,12 @@ func (c headerCheck) ID() string   { return c.id }
 func (c headerCheck) Name() string { return c.name }
 
 func (c headerCheck) Run(_ context.Context, sc *scancore.ScanContext) (scancore.CheckResult, error) {
-	home := pickHomeResponse(sc.Recon)
+	if sc.Recon == nil {
+		return scancore.CheckResult{Skipped: true, SkipReason: "no recon data"}, nil
+	}
+	home := sc.Recon.HTTP.HomePage()
 	if home == nil {
-		return scancore.CheckResult{Skipped: true, SkipReason: "no usable home response"}, nil
+		return scancore.Incomplete(nil, []string{"the home page"}), nil
 	}
 
 	value := lookupHeader(home, c.header)
@@ -62,20 +65,6 @@ func (c headerCheck) Run(_ context.Context, sc *scancore.ScanContext) (scancore.
 	return scancore.CheckResult{Findings: []finding.Finding{f}}, nil
 }
 
-// pickHomeResponse returns the home response we trust most — https, else http.
-func pickHomeResponse(r *recon.Result) *recon.ResponseInfo {
-	if r == nil || r.HTTP.Home == nil {
-		return nil
-	}
-	if h := r.HTTP.Home["https"]; h != nil && h.Status > 0 {
-		return h
-	}
-	if h := r.HTTP.Home["http"]; h != nil && h.Status > 0 {
-		return h
-	}
-	return nil
-}
-
 // lookupHeader does a case-insensitive lookup against ResponseInfo.Headers
 // (which is keyed by Go's canonical MIME header form).
 func lookupHeader(home *recon.ResponseInfo, name string) string {
@@ -102,7 +91,7 @@ var (
 	}
 	checkXCTO = headerCheck{
 		id:     "headers.x-content-type-options",
-		name:   "X-Content-Type-Options: nosniff",
+		name:   "X-Content-Type-Options",
 		header: "X-Content-Type-Options",
 	}
 	checkReferrerPolicy = headerCheck{

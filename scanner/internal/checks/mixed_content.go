@@ -23,7 +23,7 @@ import (
 type mixedContent struct{}
 
 func (mixedContent) ID() string   { return "transport.mixed-content" }
-func (mixedContent) Name() string { return "Mixed content on HTTPS page" }
+func (mixedContent) Name() string { return "Mixed content" }
 
 // activeTags are tag names whose http:// references are *blocked* by
 // browsers. Passive tags load but warn. We keep both lists separate so the
@@ -54,7 +54,7 @@ func (c mixedContent) Run(ctx context.Context, sc *scancore.ScanContext) (scanco
 	if httpsResp == nil || httpsResp.Status == 0 || httpsResp.Error != "" {
 		// Mixed content only meaningful on HTTPS. If HTTPS doesn't work,
 		// transport.https owns that finding.
-		return scancore.CheckResult{Skipped: true, SkipReason: "https home not reachable"}, nil
+		return noHTTPS(sc.Recon), nil
 	}
 
 	// Collect the set of URLs to scan: the home page (always) plus any
@@ -62,7 +62,13 @@ func (c mixedContent) Run(ctx context.Context, sc *scancore.ScanContext) (scanco
 	// crawler enforces that — so we don't accidentally report mixed
 	// content on a third-party page we happened to land on.
 	scanURLs := []string{httpsResp.URL}
+	var unanswered []string
 	if sc.Recon.Pages != nil {
+		for _, u := range sc.Recon.Pages.Unreached {
+			if strings.HasPrefix(u, "https://") {
+				unanswered = append(unanswered, u)
+			}
+		}
 		for _, p := range sc.Recon.Pages.Pages {
 			if !strings.HasPrefix(p.URL, "https://") {
 				continue
@@ -104,7 +110,8 @@ func (c mixedContent) Run(ctx context.Context, sc *scancore.ScanContext) (scanco
 
 	for _, pageURL := range scanURLs {
 		resp, err := sc.HTTP.Get(ctx, pageURL)
-		if err != nil || resp == nil || resp.FetchError != nil {
+		if err != nil || !resp.Answered() {
+			unanswered = append(unanswered, pageURL)
 			continue
 		}
 		pagesScanned++
@@ -113,7 +120,7 @@ func (c mixedContent) Run(ctx context.Context, sc *scancore.ScanContext) (scanco
 	}
 
 	if pagesScanned == 0 {
-		return scancore.CheckResult{Skipped: true, SkipReason: "no page bodies available"}, nil
+		return scancore.Incomplete(nil, unanswered), nil
 	}
 
 	ev := finding.Evidence{
@@ -126,7 +133,7 @@ func (c mixedContent) Run(ctx context.Context, sc *scancore.ScanContext) (scanco
 			return scancore.CheckResult{}, err
 		}
 		f.CheckID = c.ID()
-		return scancore.CheckResult{Findings: []finding.Finding{f}}, nil
+		return scancore.Conclude(f, unanswered), nil
 	}
 
 	ev["ActiveCount"] = len(active)

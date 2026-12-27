@@ -136,7 +136,17 @@ export const domains = sqliteTable('domains', {
   lastCheckedAt: integer('last_checked_at', { mode: 'timestamp' }),
   /** Why the last check could not complete (unreachable, timed out), if it could not. */
   lastError: text('last_error'),
+  /** What the last check got no usable answer for; its earlier findings stay open. Null when the check failed as a whole. */
+  incomplete: text('incomplete', { mode: 'json' }).$type<IncompleteCheck[]>(),
 });
+
+export interface IncompleteCheck {
+  /** The scanner's id of the check, e.g. exposure.env. */
+  check: string;
+  /** For people. */
+  name: string;
+  reason: string;
+}
 
 /** A domain's favicon, as its last check found it. In a table of its own, so lists of domains never load the images. */
 export const domainIcons = sqliteTable('domain_icons', {
@@ -515,7 +525,8 @@ export interface AdvisoryData {
 
 /**
  * When each source (a tool, a scanner check, an agent area) first completed on an asset. Findings from a
- * source's first run are the asset's baseline, not news, so they never alert.
+ * source's first run are the asset's baseline, not news, so they never alert. For the checks of a domain it is
+ * when each was first tried, completed or not (`triesCount` in FindingsStore.apply).
  */
 export const assetSources = sqliteTable(
   'asset_sources',

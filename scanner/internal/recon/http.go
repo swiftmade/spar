@@ -2,7 +2,13 @@ package recon
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
+	"net"
+	"net/http"
+	"net/url"
 	"strings"
+	"syscall"
 
 	"github.com/swiftmade/spar/scanner/internal/httpclient"
 )
@@ -44,6 +50,7 @@ func gatherHTTPWithBlockDetect(ctx context.Context, host string, scheme string, 
 func gatherHTTP(ctx context.Context, host string, scheme string, client *httpclient.Client, out *HTTPInfo) {
 	out.Home = map[string]*ResponseInfo{}
 	out.Paths = map[string]*ResponseInfo{}
+	client.LearnForbidden(ctx, scheme+"://"+host)
 
 	// Home over both schemes — checks need to know if http:// works and where
 	// it redirects to, regardless of the configured target scheme.
@@ -55,6 +62,11 @@ func gatherHTTP(ctx context.Context, host string, scheme string, client *httpcli
 			continue
 		}
 		out.Home[s] = responseInfo(resp)
+	}
+	// Many firewalls drop what they do not allow, so port 443 of a site without
+	// https often times out. Twice, while http answers, is no hiccup.
+	if https := out.Home["https"]; out.Home["http"].Answered() && dropped(ctx, client, https.URL) {
+		https.Failure = FailureAbsent
 	}
 
 	// Fixed paths fetched only against the configured target scheme — that's
@@ -70,6 +82,42 @@ func gatherHTTP(ctx context.Context, host string, scheme string, client *httpcli
 	}
 }
 
+// dropped reports whether connecting to the host of rawurl timed out, and does so again.
+func dropped(ctx context.Context, client *httpclient.Client, rawurl string) bool {
+	first, err := client.Get(ctx, rawurl)
+	return err == nil && connectTimedOut(first) && connectTimedOut(client.Fetch(ctx, rawurl)) && ctx.Err() == nil
+}
+
+func connectTimedOut(r *httpclient.Response) bool {
+	var (
+		network *net.OpError
+		request *url.Error
+	)
+	if errors.As(r.FetchError, &request) && request.URL != r.URL {
+		return false // the site answered, and redirected to what timed out
+	}
+	return errors.As(r.FetchError, &network) && network.Op == "dial" && network.Timeout()
+}
+
+func failureOf(r *httpclient.Response) Failure {
+	var (
+		certificate *tls.CertificateVerificationError
+		notTLS      tls.RecordHeaderError
+		network     *net.OpError
+		request     *url.Error
+	)
+	switch err := r.FetchError; {
+	// Go reports an alert from the server as a "remote error".
+	case errors.As(err, &certificate), errors.As(err, &network) && network.Op == "remote error":
+		return FailureTLS
+	case errors.As(err, &request) && request.URL != r.URL:
+		return "" // the site answered, and redirected to what failed
+	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, http.ErrSchemeMismatch), errors.As(err, &notTLS):
+		return FailureAbsent
+	}
+	return ""
+}
+
 func responseInfo(r *httpclient.Response) *ResponseInfo {
 	info := &ResponseInfo{
 		URL:       r.URL,
@@ -77,12 +125,14 @@ func responseInfo(r *httpclient.Response) *ResponseInfo {
 		LatencyMS: r.Latency.Milliseconds(),
 		BytesRead: len(r.Body),
 		Truncated: r.Truncated,
+		Forbidden: r.Forbidden,
 	}
 	if r.Final != nil {
 		info.FinalURL = r.Final.String()
 	}
 	if r.FetchError != nil {
 		info.Error = r.FetchError.Error()
+		info.Failure = failureOf(r)
 	}
 	if r.Header != nil {
 		hdrs := make(map[string]string, len(r.Header))

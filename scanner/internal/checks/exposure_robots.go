@@ -14,14 +14,17 @@ import (
 type robotsAnalysis struct{}
 
 func (robotsAnalysis) ID() string   { return "exposure.robots-tells" }
-func (robotsAnalysis) Name() string { return "robots.txt reveals sensitive paths" }
+func (robotsAnalysis) Name() string { return "Sensitive paths in robots.txt" }
 
 func (c robotsAnalysis) Run(ctx context.Context, sc *scancore.ScanContext) (scancore.CheckResult, error) {
 	if sc.Recon == nil {
 		return scancore.CheckResult{Skipped: true, SkipReason: "no recon data"}, nil
 	}
 	robotsInfo, ok := sc.Recon.HTTP.Paths["/robots.txt"]
-	if !ok || robotsInfo == nil || robotsInfo.Status < 200 || robotsInfo.Status >= 300 {
+	if ok && !robotsInfo.Answered() {
+		return scancore.Incomplete(nil, []string{"/robots.txt"}), nil
+	}
+	if !ok || robotsInfo.Status < 200 || robotsInfo.Status >= 300 {
 		return scancore.CheckResult{Skipped: true, SkipReason: "no robots.txt"}, nil
 	}
 	body := []byte{}

@@ -22,7 +22,7 @@ interface Facts {
   lastLookAt: string | null;
   repository: { active: boolean; archived: boolean; setupStatus: SetupStatus; setupPrUrl: string | null; setupError: string | null } | null;
   failedRun?: { note: string | null } | null;
-  domain: { verified: boolean; lastError: string | null } | null;
+  domain: { verified: boolean; lastError: string | null; incomplete: number } | null;
   host: { reporting: boolean } | null;
 }
 
@@ -46,7 +46,8 @@ export function health(f: Facts, now = Date.now()): Health {
   if (!f.lastLookAt) return { state: 'waiting', label: r ? 'Waiting for its first scan' : 'Waiting for its first check', detail: null };
   const age = now - new Date(f.lastLookAt).getTime();
   if (age > STALE_AFTER[f.type]) return { state: 'stale', label: f.host ? 'Server Agent stopped reporting' : 'Stale', detail: `last ${LOOK[f.type]} ${ago(f.lastLookAt)}` };
-  return { state: 'watching', label: 'Watching', detail: `${LOOK[f.type]} ${ago(f.lastLookAt)}` };
+  const incomplete = f.domain?.incomplete ? `, ${f.domain.incomplete} ${f.domain.incomplete === 1 ? 'check' : 'checks'} incomplete` : '';
+  return { state: 'watching', label: 'Watching', detail: `${LOOK[f.type]} ${ago(f.lastLookAt)}${incomplete}` };
 }
 
 export const healthOfSummary = (a: AssetSummary) =>

@@ -1,7 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, gte, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { DB, type Db } from '../db/db.module.js';
-import { assetProjects, assets, assetSources, type Finding, findings, type FindingStatus, ignoreRules, projects, type Severity, vulnerabilityIntel } from '../db/schema.js';
+import { SCANNER_TOOL } from '../domains/scan-output.js';
+import { assetProjects, assets, assetSources, domains, type Finding, findings, type FindingStatus, ignoreRules, projects, type Severity, vulnerabilityIntel } from '../db/schema.js';
 import { type AutoReason, autoReason } from './auto-ignore.js';
 import { ruleKey, type IgnoreScope } from './ignore-rules.js';
 import { countIssues, describeIssue, groupIssues, SEVERITY_RANK } from './grouping.js';
@@ -85,6 +86,7 @@ export class IssuesService {
     const intel = this.intel.lookup([...new Set(rows.map((r) => r.finding.vulnerabilityId).filter((v): v is string => !!v))]);
     const projectsOf = this.projectsByAsset();
     const isNews = this.newsSince(Date.now() - WEEK_MS);
+    const unanswered = this.unanswered();
     const items = rows
       .map(({ finding, assetName, assetType }) => {
         const i = finding.vulnerabilityId ? intel.get(finding.vulnerabilityId) : undefined;
@@ -96,6 +98,7 @@ export class IssuesService {
           aside: status === 'open' ? autoReason(finding, { host: assetType === 'host', knownExploited: i?.knownExploited ?? false, epss: i?.epss ?? null }) : null,
           knownExploited: i?.knownExploited ?? false,
           epss: i?.epss ?? null,
+          unchecked: status === 'open' ? unanswered(finding) : null,
         };
       })
       .sort(
@@ -128,9 +131,21 @@ export class IssuesService {
         knownExploited: group.some((f) => f.knownExploited),
         epss: scores.length ? Math.max(...scores) : null,
         upgradeTo,
-        findings: group.map(({ projects: _, isNew: __, aside: ___, ...f }) => f),
+        /** Why the last check of its domain could not tell whether it is still there; null when it could. */
+        unchecked: group.find((f) => f.unchecked)?.unchecked ?? null,
+        findings: group.map(({ projects: _, isNew: __, aside: ___, unchecked: ____, ...f }) => f),
       };
     });
+  }
+
+  /** For a finding the last check of its domain did not see again, because the check got no answer: why. */
+  private unanswered(): (f: Finding) => string | null {
+    const last = new Map(this.db.select().from(domains).where(isNotNull(domains.incomplete)).all().map((d) => [d.assetId, d]));
+    return (f) => {
+      const domain = last.get(f.assetId);
+      if (!domain?.lastCheckedAt || f.lastSeenAt >= domain.lastCheckedAt) return null;
+      return domain.incomplete?.find((c) => f.tool === `${SCANNER_TOOL}:${c.check}`)?.reason ?? null;
+    };
   }
 
   /** Issues fixed in the last week: every finding of theirs gone, none still open. */

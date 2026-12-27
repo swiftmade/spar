@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -45,6 +46,12 @@ func gatherTLS(ctx context.Context, host string, port string, dialer func(ctx co
 		label := tlsVersionLabel[v]
 		if err != nil {
 			out.UnreachableVersions[label] = err.Error()
+			// Servers refuse a version with an alert or by hanging up. No
+			// connection or no reply is not a refusal.
+			var timeout net.Error
+			if errors.Is(err, errDial) || errors.As(err, &timeout) && timeout.Timeout() {
+				out.UntestedVersions = append(out.UntestedVersions, label)
+			}
 			continue
 		}
 		out.SupportedVersions = append(out.SupportedVersions, label)
@@ -72,10 +79,12 @@ func gatherTLS(ctx context.Context, host string, port string, dialer func(ctx co
 	}
 }
 
+var errDial = errors.New("dial")
+
 func dialTLSVersion(ctx context.Context, dial func(ctx context.Context, network, address string) (net.Conn, error), host, addr string, version uint16) (tls.ConnectionState, error) {
 	rawConn, err := dial(ctx, "tcp", addr)
 	if err != nil {
-		return tls.ConnectionState{}, fmt.Errorf("dial: %w", err)
+		return tls.ConnectionState{}, fmt.Errorf("%w: %w", errDial, err)
 	}
 	// We verify the chain ourselves (against host) — InsecureSkipVerify lets
 	// us complete the handshake against misconfigured hosts so we can still

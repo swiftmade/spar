@@ -5,7 +5,7 @@ import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplica
 import { and, eq, isNotNull, isNull, lt, or } from 'drizzle-orm';
 import { CONFIG, type Config } from '../config.js';
 import { DB, type Db } from '../db/db.module.js';
-import { assetProjects, assets, domainIcons, domains } from '../db/schema.js';
+import { assetProjects, assets, domainIcons, domains, type IncompleteCheck } from '../db/schema.js';
 import { AlertsService } from '../alerts/alerts.service.js';
 import { FindingsStore } from '../scans/findings-store.js';
 import { SerialQueue } from '../serial-queue.js';
@@ -142,21 +142,23 @@ export class DomainsService implements OnApplicationBootstrap, OnApplicationShut
     const record = verificationRecord(domain.hostname, domain.verificationToken);
     if (!(await this.lookupRecord(domain)).includes(record.value)) {
       error = `The TXT record ${record.name} is gone, so spar stopped checking this domain. Put it back to resume.`;
-      this.db.update(domains).set({ lastCheckedAt: at, lastError: error }).where(eq(domains.assetId, assetId)).run();
+      this.db.update(domains).set({ lastCheckedAt: at, lastError: error, incomplete: null }).where(eq(domains.assetId, assetId)).run();
       return;
     }
+    let incomplete: IncompleteCheck[] | null = null;
     try {
       const output = parseScanOutput(await this.runScanner(domain.hostname));
       if (output.ok) {
         this.keepIcon(assetId, output.icon);
-        await this.alerts.afterApply(assetId, this.store.apply(assetId, output.results, at, null));
+        incomplete = output.incomplete;
+        await this.alerts.afterApply(assetId, this.store.apply(assetId, output.results, at, null, { triesCount: true }));
       }
       else error = output.error;
     } catch (e) {
       error = (e as Error).message;
     }
     if (error) this.log.warn(`Checking ${domain.hostname}: ${error}`);
-    this.db.update(domains).set({ lastCheckedAt: at, lastError: error }).where(eq(domains.assetId, assetId)).run();
+    this.db.update(domains).set({ lastCheckedAt: at, lastError: error, incomplete }).where(eq(domains.assetId, assetId)).run();
   }
 
   private keepIcon(assetId: number, icon: SiteIcon | null) {

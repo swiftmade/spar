@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/swiftmade/spar/scanner/finding"
+	"github.com/swiftmade/spar/scanner/internal/httpclient"
 	"github.com/swiftmade/spar/scanner/internal/scancore"
 )
 
@@ -26,7 +27,7 @@ func firebaseChecks() []scancore.Check {
 type firebaseRealtimeOpen struct{}
 
 func (firebaseRealtimeOpen) ID() string   { return "firebase.realtime-open" }
-func (firebaseRealtimeOpen) Name() string { return "Firebase Realtime Database open to anonymous read" }
+func (firebaseRealtimeOpen) Name() string { return "Firebase database open to everyone" }
 
 // reFirebaseRTDB matches the firebaseio.com URL forms used by both the
 // legacy SDK config (`databaseURL: "..."`) and the modern modular SDK
@@ -35,7 +36,11 @@ var reFirebaseRTDB = regexp.MustCompile(`https://([a-z0-9][a-z0-9-]{2,62})(-defa
 
 func (c firebaseRealtimeOpen) Run(ctx context.Context, sc *scancore.ScanContext) (scancore.CheckResult, error) {
 	urls := extractFirebaseRTDBURLs(ctx, sc)
+	unanswered := sc.Recon.UnreadSources() // may name another database
 	if len(urls) == 0 {
+		if len(unanswered) > 0 {
+			return scancore.Incomplete(nil, unanswered), nil
+		}
 		return scancore.CheckResult{Skipped: true, SkipReason: "no Firebase Realtime DB URL found in bundle"}, nil
 	}
 
@@ -55,10 +60,15 @@ func (c firebaseRealtimeOpen) Run(ctx context.Context, sc *scancore.ScanContext)
 		req.Header.Set("User-Agent", "spar/0.1")
 		resp, err := hc.Do(req)
 		if err != nil {
+			unanswered = append(unanswered, u)
 			continue
 		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxBodySnippet))
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySnippet))
 		resp.Body.Close()
+		if err != nil || !httpclient.AnsweredStatus(resp.StatusCode) {
+			unanswered = append(unanswered, u)
+			continue
+		}
 		if resp.StatusCode != 200 {
 			continue
 		}
@@ -88,7 +98,7 @@ func (c firebaseRealtimeOpen) Run(ctx context.Context, sc *scancore.ScanContext)
 		return scancore.CheckResult{}, err
 	}
 	f.CheckID = c.ID()
-	return scancore.CheckResult{Findings: []finding.Finding{f}}, nil
+	return scancore.Conclude(f, unanswered), nil
 }
 
 // extractFirebaseRTDBURLs walks the home HTML + asset graph bodies and

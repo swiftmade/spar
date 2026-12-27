@@ -22,7 +22,7 @@ import (
 type graphqlIntrospection struct{}
 
 func (graphqlIntrospection) ID() string   { return "graphql.introspection" }
-func (graphqlIntrospection) Name() string { return "GraphQL introspection exposed" }
+func (graphqlIntrospection) Name() string { return "GraphQL introspection" }
 
 var graphqlCandidatePaths = []string{
 	"/graphql",
@@ -45,11 +45,13 @@ func (c graphqlIntrospection) Run(ctx context.Context, sc *scancore.ScanContext)
 		BodyPreview  string
 	}
 	var verdicts []endpointVerdict
+	var unanswered []string
 
 	for _, path := range graphqlCandidatePaths {
 		probe := sc.TargetURL() + path + "?query=" + url.QueryEscape(graphqlIntrospectionQuery)
 		resp, err := sc.HTTP.Get(ctx, probe)
-		if err != nil || resp == nil || resp.FetchError != nil {
+		if err != nil || !resp.Answered() {
+			unanswered = append(unanswered, path)
 			continue
 		}
 		// Accept 200 + 400 — a GraphQL server that denies introspection
@@ -84,6 +86,9 @@ func (c graphqlIntrospection) Run(ctx context.Context, sc *scancore.ScanContext)
 		verdicts = append(verdicts, ev)
 	}
 
+	if len(verdicts) == 0 && len(unanswered) > 0 {
+		return scancore.Incomplete(nil, unanswered), nil
+	}
 	if len(verdicts) == 0 {
 		// No GraphQL endpoint found — skip silently. The no-noise policy
 		// applies: don't emit a `good` finding for "this isn't a
@@ -124,7 +129,7 @@ func (c graphqlIntrospection) Run(ctx context.Context, sc *scancore.ScanContext)
 		return scancore.CheckResult{}, err
 	}
 	f.CheckID = c.ID()
-	return scancore.CheckResult{Findings: []finding.Finding{f}}, nil
+	return scancore.Conclude(f, unanswered), nil
 }
 
 type graphqlVerdict int

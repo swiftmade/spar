@@ -35,12 +35,11 @@ type detectInput struct {
 func detectFingerprint(ctx context.Context, client *httpclient.Client, info *HTTPInfo) Fingerprint {
 	fp := Fingerprint{}
 
-	// Pick the home response we trust most: https, else http.
-	var home *ResponseInfo
-	if info.Home != nil {
-		if h := info.Home["https"]; h != nil && h.Status > 0 {
-			home = h
-		} else if h := info.Home["http"]; h != nil && h.Status > 0 {
+	home := info.HomePage()
+	// A page that denies us can still name its software (Jenkins does), and
+	// what is detected here only adds checks.
+	for _, scheme := range []string{"https", "http"} {
+		if h := info.Home[scheme]; home == nil && h != nil && h.Forbidden {
 			home = h
 		}
 	}

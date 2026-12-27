@@ -54,7 +54,8 @@ export interface AssetSummary {
   /** Never scanned, and the last try failed. */
   /** note: null when the run ended without results. */
   failedRun: { url: string; note: string | null } | null;
-  domain: { verified: boolean; lastError: string | null } | null;
+  /** incomplete: how many of its checks got no usable answer last time. */
+  domain: { verified: boolean; lastError: string | null; incomplete: number } | null;
   host: { reporting: boolean; stale: boolean } | null;
 }
 
@@ -149,6 +150,8 @@ export interface Issue {
   knownExploited: boolean;
   epss: number | null;
   upgradeTo: string | null;
+  /** Why the last check of its domain could not tell whether it is still there; null when it could. */
+  unchecked: string | null;
   findings: Finding[];
 }
 
@@ -212,6 +215,8 @@ export interface AssetPage {
     record: { name: string; value: string } | null;
     lastCheckedAt: string | null;
     lastError: string | null;
+    /** What the last check got no usable answer for. */
+    incomplete: Array<{ check: string; name: string; reason: string }>;
   } | null;
   host: {
     lastReportAt: string | null;

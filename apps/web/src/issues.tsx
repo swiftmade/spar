@@ -532,6 +532,7 @@ function IssueDetail({ issue }: { issue: Issue }) {
           )}
         </p>
       )}
+      {issue.unchecked && <p className="hint">The last check could not tell whether this is still there ({issue.unchecked}), so it stays open.</p>}
       {expired && (
         <p className="hint warn-text">
           Ignored until {date(expired.ignoredUntil!)}, which has passed. The reason was: <em>{expired.ignoredReason}</em>

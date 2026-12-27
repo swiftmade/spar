@@ -51,3 +51,10 @@ func All() []scancore.Check {
 		// Django/Rails surfaces.
 	}
 }
+
+// OnServerError returns the checks from All() that can find a problem in a home
+// page answering only server errors: Fastly, for one, answers a domain nobody
+// has claimed with a 500.
+func OnServerError() []scancore.Check {
+	return []scancore.Check{&subdomainTakeover{}}
+}

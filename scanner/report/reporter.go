@@ -74,6 +74,11 @@ type Event struct {
 	Skipped  bool   `json:"skipped,omitempty"`
 	SkipNote string `json:"skip_reason,omitempty"`
 
+	// On check.end. Incomplete tells a check that could not look, or not
+	// everywhere, from one that was skipped because it does not apply.
+	CheckName  string `json:"check_name,omitempty"`
+	Incomplete bool   `json:"incomplete,omitempty"`
+
 	// Finding is set when Kind == EventFinding.
 	Finding *finding.Finding `json:"finding,omitempty"`
 

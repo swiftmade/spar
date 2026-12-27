@@ -24,7 +24,7 @@ import (
 type leakedKeys struct{}
 
 func (leakedKeys) ID() string   { return "leak.credentials" }
-func (leakedKeys) Name() string { return "Leaked credentials in client-side code" }
+func (leakedKeys) Name() string { return "Leaked keys in pages and scripts" }
 
 func (c leakedKeys) Run(ctx context.Context, sc *scancore.ScanContext) (scancore.CheckResult, error) {
 	if sc.Recon == nil {
@@ -63,7 +63,11 @@ func (c leakedKeys) Run(ctx context.Context, sc *scancore.ScanContext) (scancore
 		}
 	}
 
+	unanswered := sc.Recon.UnreadSources()
 	if len(sources) == 0 {
+		if len(unanswered) > 0 {
+			return scancore.Incomplete(nil, unanswered), nil
+		}
 		return scancore.CheckResult{Skipped: true, SkipReason: "no HTML or JS bodies available"}, nil
 	}
 
@@ -123,9 +127,13 @@ func (c leakedKeys) Run(ctx context.Context, sc *scancore.ScanContext) (scancore
 				//   - "OK"/"ZERO_RESULTS"            → unrestricted → bad
 				//   - "referer restrictions cannot be used" → restricted → silent
 				//   - "key is invalid"               → dead key   → silent
-				//   - anything else                  → ambiguous  → silent
+				//   - another denial                 → ambiguous  → silent
+				//   - no verdict (network, quota)    → unknown    → incomplete
 				if p.CatalogID == "leak.google-api-key" {
 					verdict := gverify.verify(ctx, secret)
+					if verdict.unanswered {
+						unanswered = append(unanswered, "Google about key "+redact(secret)+" ("+verdict.summary+")")
+					}
 					if !verdict.unrestricted {
 						continue
 					}
@@ -152,6 +160,11 @@ func (c leakedKeys) Run(ctx context.Context, sc *scancore.ScanContext) (scancore
 			}
 		}
 	}
+	// Every key is a finding of its own, so those found don't vouch for the
+	// code that could not be read.
+	if len(unanswered) > 0 {
+		return scancore.Incomplete(findings, unanswered), nil
+	}
 	return scancore.CheckResult{Findings: findings}, nil
 }
 
@@ -172,6 +185,7 @@ type googleKeyVerifier struct {
 
 type googleKeyVerdict struct {
 	unrestricted bool   // verified: key works server-side without referer
+	unanswered   bool   // Google gave no verdict on the key
 	summary      string // human-readable for evidence
 }
 
@@ -193,7 +207,7 @@ func (v *googleKeyVerifier) verify(ctx context.Context, key string) googleKeyVer
 	}
 	v.mu.Unlock()
 
-	result := googleKeyVerdict{summary: "probe failed (no network or timeout)"}
+	result := googleKeyVerdict{unanswered: true, summary: "probe failed (no network or timeout)"}
 
 	endpoint := "https://maps.googleapis.com/maps/api/geocode/json?address=" +
 		url.QueryEscape("spar-restriction-probe") + "&key=" + url.QueryEscape(key)
@@ -227,8 +241,9 @@ func (v *googleKeyVerifier) verify(ctx context.Context, key string) googleKeyVer
 }
 
 // classifyGoogleVerdict maps a Geocoding API response into a verdict per the
-// no-noise policy: only the "OK / ZERO_RESULTS" case becomes a finding —
-// everything else (restricted, invalid, ambiguous) is silent.
+// no-noise policy: only the "OK / ZERO_RESULTS" case becomes a finding, a
+// denial (restricted, invalid, ambiguous) is silent, and anything else (over
+// quota, an error at Google) is no verdict at all.
 func classifyGoogleVerdict(status, errorMsg string) googleKeyVerdict {
 	msg := strings.ToLower(errorMsg)
 	switch status {
@@ -256,7 +271,7 @@ func classifyGoogleVerdict(status, errorMsg string) googleKeyVerdict {
 			return googleKeyVerdict{summary: "REQUEST_DENIED (ambiguous): " + errorMsg}
 		}
 	default:
-		return googleKeyVerdict{summary: "unexpected status " + status}
+		return googleKeyVerdict{unanswered: true, summary: "unexpected status " + status}
 	}
 }
 

@@ -26,8 +26,11 @@ export class FindingsStore {
    *
    * New findings are baseline when their source (tool, check, agent area) has never completed on this asset
    * before: a first scan, or a newly added check, describes the asset as it is, and is not news to alert on.
+   * With `triesCount`, a source that failed has had its first run too. For the checks of a domain, of which one
+   * may never complete: its findings would stay baseline for good. Not for repositories, where a tool that
+   * failed on the first scan would make every old problem news on the next.
    */
-  apply(assetId: number, results: ScanResults, at: Date, runId: number | null, { rematch = false } = {}): Applied {
+  apply(assetId: number, results: ScanResults, at: Date, runId: number | null, { rematch = false, triesCount = false } = {}): Applied {
     return this.db.transaction((tx) => {
       const completedBefore = new Set(tx.select({ source: assetSources.source }).from(assetSources).where(eq(assetSources.assetId, assetId)).all().map((s) => s.source));
       const baseline: string[] = [];
@@ -121,7 +124,7 @@ export class FindingsStore {
           tx.update(findings).set({ markedFixedAt: null }).where(eq(findings.id, f.id)).run();
         }
       }
-      const firstRuns = results.completed.filter((s) => !completedBefore.has(s));
+      const firstRuns = [...results.completed, ...(triesCount ? results.failed : [])].filter((s) => !completedBefore.has(s));
       if (firstRuns.length) tx.insert(assetSources).values(firstRuns.map((source) => ({ assetId, source, firstCompletedAt: at }))).run();
       if (results.inventory) {
         tx.delete(packages).where(eq(packages.assetId, assetId)).run();

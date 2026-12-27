@@ -11,7 +11,8 @@ import (
 // emit a catalog-driven finding" pattern that ~20 checks were each
 // open-coding. The shape is: GET each path under the target's scheme/host,
 // reject responses that aren't 2xx or whose content-type lands in
-// RejectContentTypes, run Matcher against the body, and emit good/bad.
+// RejectContentTypes, run Matcher against the body, and emit good/bad. No
+// match is only good if every path was answered (see Conclude).
 //
 // Single-finding mode (CollectAll=false, default): first matching path wins;
 // evidence carries Host, Candidates, URL, Path, Status.
@@ -84,10 +85,12 @@ func (p PathProbe) Name() string {
 // Run implements Check.Run.
 func (p PathProbe) Run(ctx context.Context, sc *ScanContext) (CheckResult, error) {
 	var hits []ProbeHit
+	var unanswered []string
 	for _, path := range p.Paths {
 		url := sc.TargetURL() + path
 		resp, err := sc.HTTP.Get(ctx, url)
-		if err != nil || resp == nil || resp.FetchError != nil {
+		if err != nil || !resp.Answered() {
+			unanswered = append(unanswered, path)
 			continue
 		}
 		if resp.Status < 200 || resp.Status >= 300 {
@@ -149,7 +152,7 @@ func (p PathProbe) Run(ctx context.Context, sc *ScanContext) (CheckResult, error
 		return CheckResult{}, err
 	}
 	f.CheckID = p.CheckID
-	return CheckResult{Findings: []finding.Finding{f}}, nil
+	return Conclude(f, unanswered), nil
 }
 
 func (p PathProbe) contentTypeRejected(ct string) bool {

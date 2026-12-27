@@ -2,9 +2,11 @@ package recon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/swiftmade/spar/scanner/internal/assets"
@@ -49,7 +51,7 @@ func Run(ctx context.Context, in Input) *Result {
 
 	// Build the JS asset graph from the home HTML. Empty/error responses
 	// produce an empty graph (no crash).
-	if home := pickHome(&r.HTTP); home != nil && home.Status > 0 {
+	if home := r.HTTP.HomePage(); home != nil {
 		if resp, err := in.HTTP.Get(ctx, home.URL); err == nil && resp != nil {
 			r.Assets = assets.Build(ctx, assets.BuildInput{
 				TargetURL:      in.Scheme + "://" + in.Host,
@@ -65,7 +67,7 @@ func Run(ctx context.Context, in Input) *Result {
 	// depth 2). Fetches go through the same rate-limited httpclient as
 	// the rest of recon, so the crawl shares the per-host budget.
 	if in.PageCrawlLimit != 0 {
-		if home := pickHome(&r.HTTP); home != nil && home.Status > 0 {
+		if home := r.HTTP.HomePage(); home != nil {
 			r.Pages = crawlPages(ctx, in.HTTP, home.URL, PageCrawlOptions{
 				PageLimit: in.PageCrawlLimit,
 			})
@@ -74,20 +76,6 @@ func Run(ctx context.Context, in Input) *Result {
 
 
 	return r
-}
-
-// pickHome returns the home response we trust most: https, else http.
-func pickHome(info *HTTPInfo) *ResponseInfo {
-	if info.Home == nil {
-		return nil
-	}
-	if h := info.Home["https"]; h != nil && h.Status > 0 {
-		return h
-	}
-	if h := info.Home["http"]; h != nil && h.Status > 0 {
-		return h
-	}
-	return nil
 }
 
 // DialOptions tunes NewDialFunc behavior.
@@ -159,7 +147,11 @@ func NewDialFunc(r dnsx.Resolver, opts DialOptions) httpclient.DialFunc {
 			if err == nil {
 				return conn, nil
 			}
-			lastErr = err
+			// "Refused" means nothing listens there (see Failure), so it is the
+			// answer only when every address refused.
+			if lastErr == nil || !errors.Is(err, syscall.ECONNREFUSED) {
+				lastErr = err
+			}
 		}
 		return nil, fmt.Errorf("dial %s: %w", host, lastErr)
 	}

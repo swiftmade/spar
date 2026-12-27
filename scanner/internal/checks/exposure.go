@@ -36,7 +36,7 @@ func looksLikeGitConfig(body []byte) bool {
 var (
 	checkGitConfig = scancore.PathProbe{
 		CheckID:            "exposure.git-config",
-		DisplayName:        "Public /.git/config",
+		DisplayName:        "/.git/config file",
 		Paths:              []string{"/.git/config"},
 		RejectContentTypes: []string{"html", "xml", "json"},
 		Matcher:            func(b []byte, _ string) bool { return looksLikeGitConfig(b) },
@@ -46,7 +46,7 @@ var (
 	}
 	checkEnvFile = scancore.PathProbe{
 		CheckID:            "exposure.env",
-		DisplayName:        "Public /.env",
+		DisplayName:        "/.env file",
 		Paths:              []string{"/.env"},
 		RejectContentTypes: []string{"html", "xml", "json"},
 		Matcher:            func(b []byte, _ string) bool { return looksLikeEnvFile(b) },

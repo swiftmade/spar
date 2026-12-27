@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/swiftmade/spar/scanner/finding"
+	"github.com/swiftmade/spar/scanner/internal/httpclient"
 	"github.com/swiftmade/spar/scanner/internal/scancore"
 )
 
@@ -27,7 +28,7 @@ import (
 type corsMisconfig struct{}
 
 func (corsMisconfig) ID() string   { return "transport.cors-misconfig" }
-func (corsMisconfig) Name() string { return "CORS misconfiguration" }
+func (corsMisconfig) Name() string { return "Cross-origin access (CORS)" }
 
 const corsProbeOrigin = "https://spar-cors-probe.invalid"
 
@@ -37,7 +38,7 @@ func (c corsMisconfig) Run(ctx context.Context, sc *scancore.ScanContext) (scanc
 	}
 	httpsResp := sc.Recon.HTTP.Home["https"]
 	if httpsResp == nil || httpsResp.Status == 0 {
-		return scancore.CheckResult{Skipped: true, SkipReason: "https home not reachable"}, nil
+		return noHTTPS(sc.Recon), nil
 	}
 
 	// Build a one-off request through the standard http client. We bypass
@@ -53,7 +54,7 @@ func (c corsMisconfig) Run(ctx context.Context, sc *scancore.ScanContext) (scanc
 	hc := http.Client{Timeout: 8e9} // 8s
 	resp, err := hc.Do(req)
 	if err != nil {
-		return scancore.CheckResult{Skipped: true, SkipReason: "probe failed: " + err.Error()}, nil
+		return scancore.CouldNotLook("probe failed: " + err.Error()), nil
 	}
 	defer resp.Body.Close()
 
@@ -99,5 +100,9 @@ func (c corsMisconfig) Run(ctx context.Context, sc *scancore.ScanContext) (scanc
 		return scancore.CheckResult{}, err
 	}
 	f.CheckID = c.ID()
-	return scancore.CheckResult{Findings: []finding.Finding{f}}, nil
+	var unanswered []string
+	if httpsResp.Forbidden || !httpclient.AnsweredStatus(resp.StatusCode) {
+		unanswered = append(unanswered, httpsResp.URL)
+	}
+	return scancore.Conclude(f, unanswered), nil
 }

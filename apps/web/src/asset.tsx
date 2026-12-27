@@ -207,15 +207,28 @@ function RepositoryDetails({ page }: { page: Page }) {
 
 function DomainDetails({ domain }: { domain: NonNullable<Page['domain']> }) {
   return (
-    <Section title="Checks from outside" hint="Headers, TLS and certificates, DNS (SPF, DMARC, takeover), exposed files, leaked keys in scripts. Daily, and on Check now.">
-      <dl className="facts">
-        <Fact label="Domain">
-          <code>{domain.hostname}</code>
-        </Fact>
-        <Fact label="Last check">{domain.lastCheckedAt ? ago(domain.lastCheckedAt) : 'Not yet'}</Fact>
-        {domain.lastError && <Fact label="Problem">{domain.lastError}</Fact>}
-      </dl>
-    </Section>
+    <>
+      <Section title="Checks from outside" hint="Headers, TLS and certificates, DNS (SPF, DMARC, takeover), exposed files, leaked keys in scripts. Daily, and on Check now.">
+        <dl className="facts">
+          <Fact label="Domain">
+            <code>{domain.hostname}</code>
+          </Fact>
+          <Fact label="Last check">{domain.lastCheckedAt ? ago(domain.lastCheckedAt) : 'Not yet'}</Fact>
+          {domain.lastError && <Fact label="Problem">{domain.lastError}</Fact>}
+        </dl>
+      </Section>
+      {domain.incomplete.length > 0 && (
+        <Section title="Could not check" hint="The last check got no usable answer for these. Their earlier findings were kept open.">
+          <dl className="facts">
+            {domain.incomplete.map((c) => (
+              <Fact key={c.check} label={c.name}>
+                {c.reason}
+              </Fact>
+            ))}
+          </dl>
+        </Section>
+      )}
+    </>
   );
 }
 

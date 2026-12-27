@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { FindingKind, Severity } from '../db/schema.js';
+import type { FindingKind, IncompleteCheck, Severity } from '../db/schema.js';
 import type { NormalizedFinding, ScanResults } from '../scans/results.js';
 
 /**
@@ -27,7 +27,17 @@ const findingSchema = z.object({
   ai_prompt: z.string().optional(),
   evidence: z.record(z.string(), z.unknown()).optional(),
 });
-const eventSchema = z.object({ kind: z.string(), check_id: z.string().optional(), skipped: z.boolean().optional(), finding: z.unknown().optional(), icon: z.unknown().optional() });
+const eventSchema = z.object({
+  kind: z.string(),
+  check_id: z.string().optional(),
+  check_name: z.string().optional(),
+  skipped: z.boolean().optional(),
+  /** Tells a check that got no answer from one that does not apply to the site. Older scanners leave it out. */
+  incomplete: z.boolean().optional(),
+  skip_reason: z.string().optional(),
+  finding: z.unknown().optional(),
+  icon: z.unknown().optional(),
+});
 /** Only what the scanner recognises as an image, by its bytes. */
 const iconSchema = z.object({ content_type: z.enum(['image/png', 'image/x-icon', 'image/gif', 'image/jpeg', 'image/webp', 'image/svg+xml']), data: z.base64().max(200_000) });
 
@@ -39,12 +49,17 @@ export interface SiteIcon {
   data: Buffer;
 }
 
-export type ScanOutput = { ok: true; results: ScanResults; icon: SiteIcon | null } | { ok: false; error: string };
+/** The extra-hardening checks. They never become issues, so nobody misses their answer either. */
+const OPTIONAL = new Set(['dns.dnssec', 'dns.caa', 'headers.coop', 'headers.coep', 'headers.corp']);
+
+export type ScanOutput = { ok: true; results: ScanResults; icon: SiteIcon | null; incomplete: IncompleteCheck[] } | { ok: false; error: string };
 
 export function parseScanOutput(stdout: string): ScanOutput {
   const findings = new Map<string, NormalizedFinding>();
   const ended = new Set<string>();
   const incomplete = new Set<string>();
+  /** Of those, the ones that failed rather than did not apply, and what is known about why. */
+  const failed = new Map<string, { name?: string; reason?: string }>();
   let scanEnded = false;
   let icon: SiteIcon | null = null;
   for (const line of stdout.split('\n')) {
@@ -59,8 +74,14 @@ export function parseScanOutput(stdout: string): ScanOutput {
     if (!parsed.success) continue;
     const e = parsed.data;
     if (e.kind === 'scan.end') scanEnded = true;
-    if (e.kind === 'error' && e.check_id) incomplete.add(e.check_id);
-    if (e.kind === 'check.end' && e.check_id) (e.skipped ? incomplete : ended).add(e.check_id);
+    if (e.kind === 'error' && e.check_id) {
+      incomplete.add(e.check_id);
+      failed.set(e.check_id, {});
+    }
+    if (e.kind === 'check.end' && e.check_id) {
+      (e.skipped ? incomplete : ended).add(e.check_id);
+      if (e.incomplete || failed.has(e.check_id)) failed.set(e.check_id, { name: e.check_name, reason: e.skip_reason });
+    }
     if (e.kind === 'site.icon') {
       const found = iconSchema.safeParse(e.icon);
       if (found.success) icon = { contentType: found.data.content_type, data: Buffer.from(found.data.data, 'base64') };
@@ -68,7 +89,10 @@ export function parseScanOutput(stdout: string): ScanOutput {
     if (e.finding === undefined) continue;
     const valid = findingSchema.safeParse(e.finding);
     if (!valid.success) {
-      if (e.check_id) incomplete.add(e.check_id);
+      if (e.check_id) {
+        incomplete.add(e.check_id);
+        failed.set(e.check_id, {});
+      }
       continue;
     }
     const f = valid.data;
@@ -102,6 +126,10 @@ export function parseScanOutput(stdout: string): ScanOutput {
   return {
     ok: true,
     icon,
+    incomplete: [...failed]
+      .filter(([check]) => !OPTIONAL.has(check))
+      .map(([check, { name, reason }]) => ({ check, name: name || check, reason: (reason || 'the check failed').slice(0, 500) }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
     results: {
       completed: [...ended].filter((c) => !incomplete.has(c)).map(tool),
       failed: [...incomplete].map(tool),

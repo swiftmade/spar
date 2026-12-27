@@ -75,7 +75,7 @@ export class ProjectsController {
     );
     const domainByAsset = new Map(
       this.db
-        .select({ assetId: domains.assetId, verifiedAt: domains.verifiedAt, lastCheckedAt: domains.lastCheckedAt, lastError: domains.lastError })
+        .select({ assetId: domains.assetId, verifiedAt: domains.verifiedAt, lastCheckedAt: domains.lastCheckedAt, lastError: domains.lastError, incomplete: domains.incomplete })
         .from(domains)
         .all()
         .map((d) => [d.assetId, d]),
@@ -233,8 +233,8 @@ export class ProjectsController {
   }
 }
 
-const domainOf = (d: { verifiedAt: Date | null; lastError: string | null } | undefined) =>
-  d ? { verified: !!d.verifiedAt, lastError: d.lastError } : null;
+const domainOf = (d: { verifiedAt: Date | null; lastError: string | null; incomplete: unknown[] | null } | undefined) =>
+  d ? { verified: !!d.verifiedAt, lastError: d.lastError, incomplete: d.incomplete?.length ?? 0 } : null;
 
 /** The agent reports daily; two days without a report means it stopped, and its findings are going stale. */
 const STALE_MS = 2 * 24 * 60 * 60 * 1000;

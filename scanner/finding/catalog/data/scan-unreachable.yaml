@@ -5,27 +5,44 @@ states:
   bad:
     severity: high
     title: "{{.Host}} was unreachable — checks aborted"
-    subtitle: "DNS resolved but neither https:// nor http:// answered."
+    subtitle: "{{if .ServerStatus}}The site answered with a server error (HTTP {{.ServerStatus}}) instead of its home page.{{else}}DNS resolved but neither https:// nor http:// answered.{{end}}"
     why: |
+      {{if .ServerStatus -}}
+      The home page of `{{.Host}}` answered with a server error, over
+      `https://` and `http://` alike or on the only one that answered.
+      Nothing on a site in that state can be judged: a file that is
+      public when it works answers with the same error now.
+      {{- else -}}
       `{{.Host}}` resolved in DNS but neither
       `https://{{.Host}}/` nor `http://{{.Host}}/` returned a response.
-      HTTP/body-based checks were skipped — grading on DNS-only data
+      {{- end}}
+      All checks were skipped — grading on DNS-only data
       would be misleading.
 
       Errors:
       - HTTPS: `{{if .HTTPSError}}{{.HTTPSError}}{{else}}(none recorded){{end}}`
       - HTTP: `{{if .HTTPError}}{{.HTTPError}}{{else}}(none recorded){{end}}`
 
+      {{if .ServerStatus -}}
+      Likely causes: the app crashed or is being deployed; maintenance
+      mode; the proxy or CDN in front can't reach the app (502, 504, 52x).
+      {{- else -}}
       Likely causes (rough frequency order): connection timeout (host
       up in DNS but nothing listening, or a silent firewall drop);
       connection refused (80/443 closed); DNS resolves to a private
       IP and the SSRF guard refused (pass `--allow-private-ips` for
       internal scans); the site is genuinely down; a network-layer
       block that drops traffic before sending a block page.
-
-      DNS recon and DNS-side checks (SPF, DMARC, CAA, DNSSEC) ran.
-      Everything HTTP-based did not.
+      {{- end}}
     fix: |
+      {{if .ServerStatus -}}
+      1. Open `https://{{.Host}}/` yourself. If it fails there too, the
+         app's own logs and those of the proxy in front of it say why.
+      2. If it works for you, check whether the CDN or firewall answers
+         scanner traffic with a {{.ServerStatus}}.
+
+      Re-run once the home page loads.
+      {{- else -}}
       Triage operationally:
 
       1. Sanity-check the host from your laptop:
@@ -43,3 +60,4 @@ states:
          scanner traffic at the network layer.
 
       Re-run once `curl` succeeds.
+      {{- end}}

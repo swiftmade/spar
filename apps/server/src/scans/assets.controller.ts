@@ -103,6 +103,7 @@ export class AssetsController {
             record: domain.verifiedAt ? null : verificationRecord(domain.hostname, domain.verificationToken),
             lastCheckedAt: domain.lastCheckedAt,
             lastError: domain.lastError,
+            incomplete: domain.incomplete ?? [],
           }
         : null,
       host: host ? { ...host, timeZone: this.config.timeZone } : null,

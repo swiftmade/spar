@@ -29,13 +29,13 @@ func wordpressChecks() []scancore.Check {
 type wpUserEnum struct{}
 
 func (wpUserEnum) ID() string   { return "wordpress.user-enum" }
-func (wpUserEnum) Name() string { return "WordPress user enumeration via /wp-json" }
+func (wpUserEnum) Name() string { return "WordPress user list" }
 
 func (c wpUserEnum) Run(ctx context.Context, sc *scancore.ScanContext) (scancore.CheckResult, error) {
 	url := sc.TargetURL() + "/wp-json/wp/v2/users"
 	resp, err := sc.HTTP.Get(ctx, url)
-	if err != nil || resp == nil || resp.FetchError != nil {
-		return scancore.CheckResult{Skipped: true, SkipReason: "fetch failed"}, nil
+	if err != nil || !resp.Answered() {
+		return scancore.Incomplete(nil, []string{url}), nil
 	}
 
 	status := finding.StateGood
@@ -100,13 +100,13 @@ func extractUserNames(body []byte, max int) []string {
 type wpXMLRPC struct{}
 
 func (wpXMLRPC) ID() string   { return "wordpress.xmlrpc" }
-func (wpXMLRPC) Name() string { return "WordPress XML-RPC reachable" }
+func (wpXMLRPC) Name() string { return "WordPress XML-RPC" }
 
 func (c wpXMLRPC) Run(ctx context.Context, sc *scancore.ScanContext) (scancore.CheckResult, error) {
 	url := sc.TargetURL() + "/xmlrpc.php"
 	resp, err := sc.HTTP.Get(ctx, url)
-	if err != nil || resp == nil || resp.FetchError != nil {
-		return scancore.CheckResult{Skipped: true, SkipReason: "fetch failed"}, nil
+	if err != nil || !resp.Answered() {
+		return scancore.Incomplete(nil, []string{url}), nil
 	}
 
 	status := finding.StateGood
@@ -262,7 +262,7 @@ func looksLikeWPConfig(body []byte) bool {
 type wpUploadsListing struct{}
 
 func (wpUploadsListing) ID() string   { return "wordpress.dir-listing" }
-func (wpUploadsListing) Name() string { return "WordPress directory listing exposed" }
+func (wpUploadsListing) Name() string { return "WordPress directory listing" }
 
 func (c wpUploadsListing) Run(ctx context.Context, sc *scancore.ScanContext) (scancore.CheckResult, error) {
 	paths := []string{
@@ -272,10 +272,12 @@ func (c wpUploadsListing) Run(ctx context.Context, sc *scancore.ScanContext) (sc
 	}
 
 	var hits []map[string]any
+	var unanswered []string
 	for _, path := range paths {
 		url := sc.TargetURL() + path
 		resp, err := sc.HTTP.Get(ctx, url)
-		if err != nil || resp == nil || resp.FetchError != nil {
+		if err != nil || !resp.Answered() {
+			unanswered = append(unanswered, path)
 			continue
 		}
 		if resp.Status < 200 || resp.Status >= 300 {
@@ -309,7 +311,7 @@ func (c wpUploadsListing) Run(ctx context.Context, sc *scancore.ScanContext) (sc
 		return scancore.CheckResult{}, err
 	}
 	f.CheckID = c.ID()
-	return scancore.CheckResult{Findings: []finding.Finding{f}}, nil
+	return scancore.Conclude(f, unanswered), nil
 }
 
 // looksLikeDirListing recognizes the two common server-generated directory

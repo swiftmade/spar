@@ -160,6 +160,10 @@ func (c *Client) query(ctx context.Context, name string, qtype uint16, requestDN
 	if resp == nil {
 		return nil, fmt.Errorf("dns query %s %s: nil response", name, dns.TypeToString[qtype])
 	}
+	// NXDOMAIN is an answer: the name has no records. SERVFAIL, REFUSED and the rest are failed lookups.
+	if resp.Rcode != dns.RcodeSuccess && resp.Rcode != dns.RcodeNameError {
+		return nil, fmt.Errorf("dns query %s %s: %s", name, dns.TypeToString[qtype], dns.RcodeToString[resp.Rcode])
+	}
 
 	c.cacheMu.Lock()
 	c.cache[key] = cacheEntry{msg: resp, at: time.Now()}
@@ -305,20 +309,24 @@ func (c *Client) DNSSEC(ctx context.Context, name string) (DNSSECStatus, error) 
 	}
 	status := DNSSECStatus{Authenticated: resp.AuthenticatedData}
 
-	if dsResp, err := c.query(ctx, name, dns.TypeDS, true); err == nil {
-		for _, rr := range dsResp.Answer {
-			if _, ok := rr.(*dns.DS); ok {
-				status.HasDS = true
-				break
-			}
+	dsResp, err := c.query(ctx, name, dns.TypeDS, true)
+	if err != nil {
+		return DNSSECStatus{}, err
+	}
+	for _, rr := range dsResp.Answer {
+		if _, ok := rr.(*dns.DS); ok {
+			status.HasDS = true
+			break
 		}
 	}
-	if dkResp, err := c.query(ctx, name, dns.TypeDNSKEY, true); err == nil {
-		for _, rr := range dkResp.Answer {
-			if _, ok := rr.(*dns.DNSKEY); ok {
-				status.HasDNSKEY = true
-				break
-			}
+	dkResp, err := c.query(ctx, name, dns.TypeDNSKEY, true)
+	if err != nil {
+		return DNSSECStatus{}, err
+	}
+	for _, rr := range dkResp.Answer {
+		if _, ok := rr.(*dns.DNSKEY); ok {
+			status.HasDNSKEY = true
+			break
 		}
 	}
 

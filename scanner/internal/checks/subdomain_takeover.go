@@ -20,7 +20,7 @@ import (
 type subdomainTakeover struct{}
 
 func (subdomainTakeover) ID() string   { return "exposure.subdomain-takeover" }
-func (subdomainTakeover) Name() string { return "Subdomain takeover risk via dangling CNAME" }
+func (subdomainTakeover) Name() string { return "Subdomain takeover" }
 
 // fingerprint pairs a CNAME-target-substring with one or more response-body
 // markers. A hit requires BOTH the CNAME target to match AND the response
@@ -124,6 +124,9 @@ func (c subdomainTakeover) Run(ctx context.Context, sc *scancore.ScanContext) (s
 	if sc.Recon == nil {
 		return scancore.CheckResult{Skipped: true, SkipReason: "no recon data"}, nil
 	}
+	if msg := sc.Recon.DNS.Errors["CNAME"]; msg != "" {
+		return scancore.CouldNotLook("cname lookup: " + msg), nil
+	}
 	cname := strings.ToLower(strings.TrimSuffix(sc.Recon.DNS.CNAME, "."))
 	if cname == "" {
 		return scancore.CheckResult{Skipped: true, SkipReason: "no CNAME on target"}, nil
@@ -154,6 +157,7 @@ func (c subdomainTakeover) Run(ctx context.Context, sc *scancore.ScanContext) (s
 		matchedMarker string
 		statusSeen    int
 		urlSeen       string
+		answered      bool // both schemes reach the same service: one real page is enough
 	)
 	for _, scheme := range []string{"https", "http"} {
 		resp := sc.Recon.HTTP.Home[scheme]
@@ -164,6 +168,7 @@ func (c subdomainTakeover) Run(ctx context.Context, sc *scancore.ScanContext) (s
 		if err != nil || body == nil {
 			continue
 		}
+		answered = answered || body.Answered()
 		s := string(body.Body)
 		for _, marker := range match.BodyMarkers {
 			if strings.Contains(s, marker) {
@@ -185,6 +190,9 @@ func (c subdomainTakeover) Run(ctx context.Context, sc *scancore.ScanContext) (s
 	}
 
 	if matchedMarker == "" {
+		if !answered {
+			return scancore.Incomplete(nil, []string{"the home page"}), nil
+		}
 		// CNAME on a known provider but no "missing app" marker → the
 		// service is live, nothing to flag.
 		f, err := sc.Catalog.Render(c.ID(), finding.StateGood, ev)

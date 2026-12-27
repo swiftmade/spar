@@ -12,7 +12,7 @@ import (
 // hits are SQL dump preambles, ZIP magic bytes, or tar headers.
 var backupFiles = scancore.PathProbe{
 	CheckID:     "exposure.backup-files",
-	DisplayName: "Backup files publicly accessible",
+	DisplayName: "Backup files",
 	Paths: []string{
 		"/backup.sql",
 		"/backup.zip",

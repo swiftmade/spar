@@ -43,6 +43,7 @@ type DiscoveredLink struct {
 type PageCrawl struct {
 	Pages         []CrawledPage
 	Links         []DiscoveredLink
+	Unreached     []string // pages that failed to load; what they contain is unknown
 	PageLimit     int
 	DepthLimit    int
 	HitPageLimit  bool
@@ -121,6 +122,7 @@ func crawlPages(ctx context.Context, http *httpclient.Client, targetURL string, 
 			if ctx.Err() != nil {
 				return out
 			}
+			out.Unreached = append(out.Unreached, head.url)
 			continue
 		}
 

@@ -6,6 +6,7 @@ package httpclient
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -40,6 +41,19 @@ type Response struct {
 	Latency    time.Duration // wall-clock for the request
 	FetchError error         // network/dial/etc; non-nil means Status/Body are unset
 	Final      *url.URL      // final URL after redirects
+	Forbidden  bool          // a 403 that says nothing about this URL (see LearnForbidden)
+}
+
+// Answered reports whether the server really answered the request. Only then
+// does "nothing found here" mean anything.
+func (r *Response) Answered() bool {
+	return r != nil && r.FetchError == nil && !r.Forbidden && AnsweredStatus(r.Status)
+}
+
+// AnsweredStatus is Answered for callers that only have a status code. A 404,
+// 403 or redirect says the file is not public; a 429 or 5xx says nothing.
+func AnsweredStatus(status int) bool {
+	return status > 0 && status < 500 && status != http.StatusTooManyRequests
 }
 
 // Config tunes the client. Zero values mean "use defaults".
@@ -105,6 +119,10 @@ type Client struct {
 	cacheHits       atomic.Int64
 	bytesDownloaded atomic.Int64
 	rateLimitWait   atomic.Int64 // nanoseconds spent blocked on the limiter
+
+	// Set by LearnForbidden, before any check runs.
+	distrust403 string // the origin whose 403s say nothing
+	deniesAll   bool
 }
 
 // Stats is a point-in-time snapshot of client telemetry. Read once at
@@ -211,6 +229,27 @@ func (c *Client) Get(ctx context.Context, rawurl string) (*Response, error) {
 	return r, nil
 }
 
+// LearnForbidden finds out what a 403 from origin ("https://host") means, by
+// asking for a path that cannot exist. A site that says it is not there means
+// its 403s; one that answers 403 to that too may be blocking the scanner, and
+// its 403s say nothing about any path. Call it before other requests.
+func (c *Client) LearnForbidden(ctx context.Context, origin string) {
+	control := c.Fetch(ctx, origin+"/spar-"+strings.ToLower(rand.Text()))
+	c.deniesAll = control.FetchError == nil && control.Status == http.StatusForbidden && !meansMissing(control)
+	if c.deniesAll || !control.Answered() {
+		c.distrust403 = origin
+	}
+}
+
+// DeniesAll reports whether the site answered 403 to a path that cannot exist.
+func (c *Client) DeniesAll() bool { return c.deniesAll }
+
+// meansMissing recognizes the 403s that stand for a 404: file storage (S3, GCS)
+// whose contents may not be listed, and an AWS API without such a route.
+func meansMissing(r *Response) bool {
+	return bytes.Contains(r.Body, []byte("<Code>AccessDenied</Code>")) || bytes.Contains(r.Body, []byte(`"Missing Authentication Token"`))
+}
+
 // Fetch performs an uncached request. Use this when the caller manages caching
 // or when a fresh fetch is required (e.g. probing a path that may change).
 func (c *Client) Fetch(ctx context.Context, rawurl string) *Response {
@@ -269,6 +308,7 @@ func (c *Client) Fetch(ctx context.Context, rawurl string) *Response {
 	}
 	r.Body = body
 	r.Truncated = truncated
+	r.Forbidden = r.Status == http.StatusForbidden && u.Scheme+"://"+u.Host == c.distrust403 && !meansMissing(r)
 	c.bytesDownloaded.Add(int64(len(body)))
 	r.Latency = time.Since(start)
 	return r

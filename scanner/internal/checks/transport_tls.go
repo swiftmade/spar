@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/swiftmade/spar/scanner/finding"
+	"github.com/swiftmade/spar/scanner/internal/httpclient"
 	"github.com/swiftmade/spar/scanner/internal/recon"
 	"github.com/swiftmade/spar/scanner/internal/scancore"
 )
@@ -15,14 +16,14 @@ import (
 type tlsWeakVersions struct{}
 
 func (tlsWeakVersions) ID() string   { return "transport.tls-weak-versions" }
-func (tlsWeakVersions) Name() string { return "Deprecated TLS versions reachable" }
+func (tlsWeakVersions) Name() string { return "Old TLS versions" }
 
 func (c tlsWeakVersions) Run(_ context.Context, sc *scancore.ScanContext) (scancore.CheckResult, error) {
 	if sc.Recon == nil || !sc.Recon.TLS.Attempted {
 		return scancore.CheckResult{Skipped: true, SkipReason: "TLS not probed (HTTP target)"}, nil
 	}
 	if !sc.Recon.TLS.Reachable {
-		return scancore.CheckResult{Skipped: true, SkipReason: "TLS unreachable"}, nil
+		return noHTTPS(sc.Recon), nil
 	}
 
 	status := finding.StateGood
@@ -40,7 +41,13 @@ func (c tlsWeakVersions) Run(_ context.Context, sc *scancore.ScanContext) (scanc
 		return scancore.CheckResult{}, err
 	}
 	f.CheckID = c.ID()
-	return scancore.CheckResult{Findings: []finding.Finding{f}}, nil
+	var untested []string
+	for _, v := range sc.Recon.TLS.UntestedVersions {
+		if v == "TLS 1.0" || v == "TLS 1.1" {
+			untested = append(untested, v)
+		}
+	}
+	return scancore.Conclude(f, untested), nil
 }
 
 // httpsAvailable fires bad when the target answers on http:// but not on
@@ -50,7 +57,7 @@ func (c tlsWeakVersions) Run(_ context.Context, sc *scancore.ScanContext) (scanc
 type httpsAvailable struct{}
 
 func (httpsAvailable) ID() string   { return "transport.https" }
-func (httpsAvailable) Name() string { return "HTTPS available" }
+func (httpsAvailable) Name() string { return "HTTPS" }
 
 func (c httpsAvailable) Run(_ context.Context, sc *scancore.ScanContext) (scancore.CheckResult, error) {
 	if sc.Recon == nil {
@@ -72,6 +79,9 @@ func (c httpsAvailable) Run(_ context.Context, sc *scancore.ScanContext) (scanco
 	ev := finding.Evidence{"Host": sc.TargetHost}
 
 	if httpsEndedOnHTTPS {
+		if !httpclient.AnsweredStatus(httpsResp.Status) { // a 403 to everything is still https
+			return scancore.Incomplete(nil, []string{httpsResp.URL}), nil
+		}
 		ev["HTTPSStatus"] = httpsResp.Status
 		f, err := sc.Catalog.Render(c.ID(), finding.StateGood, ev)
 		if err != nil {
@@ -81,6 +91,9 @@ func (c httpsAvailable) Run(_ context.Context, sc *scancore.ScanContext) (scanco
 		return scancore.CheckResult{Findings: []finding.Finding{f}}, nil
 	}
 
+	if !httpsResponded && (httpsResp == nil || httpsResp.Failure == "") {
+		return scancore.Incomplete(nil, []string{"https://" + sc.TargetHost + "/"}), nil
+	}
 	if !httpResponded && !httpsResponded {
 		// Neither responds — not actionable from outside.
 		return scancore.CheckResult{Skipped: true, SkipReason: "neither HTTP nor HTTPS responded"}, nil
@@ -120,8 +133,11 @@ func (tlsCertTrust) ID() string   { return "transport.cert-trust" }
 func (tlsCertTrust) Name() string { return "TLS certificate trust" }
 
 func (c tlsCertTrust) Run(_ context.Context, sc *scancore.ScanContext) (scancore.CheckResult, error) {
-	if sc.Recon == nil || !sc.Recon.TLS.Reachable || sc.Recon.TLS.Cert == nil {
-		return scancore.CheckResult{Skipped: true, SkipReason: "no TLS cert observed"}, nil
+	if sc.Recon == nil || !sc.Recon.TLS.Attempted {
+		return scancore.CheckResult{Skipped: true, SkipReason: "TLS not probed (HTTP target)"}, nil
+	}
+	if !sc.Recon.TLS.Reachable || sc.Recon.TLS.Cert == nil {
+		return noHTTPS(sc.Recon), nil
 	}
 	cert := sc.Recon.TLS.Cert
 
@@ -204,8 +220,11 @@ func (tlsCertRevoked) ID() string   { return "transport.cert-revoked" }
 func (tlsCertRevoked) Name() string { return "TLS certificate revocation status" }
 
 func (c tlsCertRevoked) Run(_ context.Context, sc *scancore.ScanContext) (scancore.CheckResult, error) {
-	if sc.Recon == nil || !sc.Recon.TLS.Reachable || sc.Recon.TLS.Cert == nil {
-		return scancore.CheckResult{Skipped: true, SkipReason: "no TLS cert observed"}, nil
+	if sc.Recon == nil || !sc.Recon.TLS.Attempted {
+		return scancore.CheckResult{Skipped: true, SkipReason: "TLS not probed (HTTP target)"}, nil
+	}
+	if !sc.Recon.TLS.Reachable || sc.Recon.TLS.Cert == nil {
+		return noHTTPS(sc.Recon), nil
 	}
 	cert := sc.Recon.TLS.Cert
 
@@ -233,13 +252,13 @@ func (c tlsCertRevoked) Run(_ context.Context, sc *scancore.ScanContext) (scanco
 		}
 		f.CheckID = c.ID()
 		return scancore.CheckResult{Findings: []finding.Finding{f}}, nil
+	case "unknown":
+		return scancore.CouldNotLook("the certificate authority does not know this certificate"), nil
 	default:
-		// "unknown", "" (no responder configured), or probe error — silent.
-		reason := "OCSP probe inconclusive"
 		if cert.RevocationError != "" {
-			reason = "OCSP error: " + cert.RevocationError
+			return scancore.CouldNotLook("OCSP error: " + cert.RevocationError), nil
 		}
-		return scancore.CheckResult{Skipped: true, SkipReason: reason}, nil
+		return scancore.CheckResult{Skipped: true, SkipReason: "the certificate names no OCSP responder"}, nil
 	}
 }
 
@@ -252,8 +271,11 @@ func (tlsCertExpiry) ID() string   { return "transport.cert-expiry" }
 func (tlsCertExpiry) Name() string { return "TLS certificate expiry" }
 
 func (c tlsCertExpiry) Run(_ context.Context, sc *scancore.ScanContext) (scancore.CheckResult, error) {
-	if sc.Recon == nil || !sc.Recon.TLS.Reachable || sc.Recon.TLS.Cert == nil {
-		return scancore.CheckResult{Skipped: true, SkipReason: "no TLS cert observed"}, nil
+	if sc.Recon == nil || !sc.Recon.TLS.Attempted {
+		return scancore.CheckResult{Skipped: true, SkipReason: "TLS not probed (HTTP target)"}, nil
+	}
+	if !sc.Recon.TLS.Reachable || sc.Recon.TLS.Cert == nil {
+		return noHTTPS(sc.Recon), nil
 	}
 	days := sc.Recon.TLS.Cert.DaysToExpiry
 

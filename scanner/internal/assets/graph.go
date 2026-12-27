@@ -37,6 +37,7 @@ type Asset struct {
 	SourceMapURL      string
 	ImportedBy        []*Asset
 	FetchError        string
+	Unanswered        bool // FetchError says nothing about the file (a 5xx, a timeout), unlike a 404
 	Depth             int
 }
 
@@ -189,6 +190,7 @@ func fetchAsset(ctx context.Context, a *Asset, client *httpclient.Client, limits
 		a.FetchError = err.Error()
 		return
 	}
+	a.Unanswered = !resp.Answered()
 	if resp.FetchError != nil {
 		a.FetchError = resp.FetchError.Error()
 		return
@@ -219,6 +221,13 @@ func classifyOrigin(rawurl string, target *url.URL) Origin {
 	return OriginCrossSite
 }
 
+// fetchable is false for references that name no file on a server, such as
+// "node:fs" or "data:application/json;base64,…". Fetching them always fails,
+// which would read as a script that could not be loaded.
+func fetchable(u *url.URL) bool {
+	return u.Scheme == "http" || u.Scheme == "https"
+}
+
 // extractScriptURLs reads the HTML for entry-point JS URLs:
 //   - <script src="...">
 //   - <link rel="modulepreload" href="...">
@@ -237,7 +246,7 @@ func extractScriptURLs(body []byte, base *url.URL) []string {
 			return
 		}
 		u, err := base.Parse(raw)
-		if err != nil {
+		if err != nil || !fetchable(u) {
 			return
 		}
 		s := u.String()
@@ -282,7 +291,7 @@ func extractImports(fromURL string, body []byte) (imports []string, unresolved [
 			return "", false
 		}
 		u, err := base.Parse(raw)
-		if err != nil {
+		if err != nil || !fetchable(u) {
 			return "", false
 		}
 		return u.String(), true

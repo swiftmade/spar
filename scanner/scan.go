@@ -5,6 +5,10 @@ package scanner
 
 import (
 	"context"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/swiftmade/spar/scanner/finding"
@@ -100,14 +104,19 @@ func Scan(ctx context.Context, target Target, opts ScanOptions, r report.Reporte
 	//   1. WAF / firewall block — got a response, but it's a challenge or
 	//      block page, not the real site. Body-scanning checks would
 	//      silently false-pass against the challenge HTML.
-	//   2. Network unreachable — both schemes errored out (timeout, DNS
-	//      fail, connection refused). DNS-side checks could still run on
-	//      whatever recon got, but the overall scan can't be trusted as a
-	//      site assessment.
+	//   2. Unreachable — neither scheme gave a usable home page: a network
+	//      error (timeout, DNS fail, connection refused) or a server error
+	//      (5xx). DNS-side checks could still run on whatever recon got,
+	//      but the overall scan can't be trusted as a site assessment.
 	//
 	// In both cases we emit a single high-severity finding and skip the
 	// rest of the check pipeline. The grade computation downstream sees
-	// siteAssessed=false and returns "—". ---
+	// siteAssessed=false and returns "—".
+	//
+	// One exception: a server error can itself be the mark of a domain anyone
+	// can claim (see checks.OnServerError). That finding then replaces
+	// scan.unreachable: it says why the site is down, and spar's server drops
+	// everything in a scan that carries scan.unreachable. ---
 	siteAssessed := true
 
 	if sc.Recon.Blocked.Vendor != "" {
@@ -132,12 +141,21 @@ func Scan(ctx context.Context, target Target, opts ScanOptions, r report.Reporte
 		}
 	} else if !homeReachable(sc.Recon) {
 		siteAssessed = false
+		explained := false
+		if homeServerError(sc.Recon) != 0 {
+			emit(report.Event{Kind: report.EventPhaseStart, Phase: "checks"})
+			s := runChecks(ctx, sc, checks.OnServerError(), opts)
+			mergeSummary(&summary, &s)
+			emit(report.Event{Kind: report.EventPhaseEnd, Phase: "checks"})
+			explained = s.ByStatus[string(finding.StateBad)] > 0
+		}
 		f, err := sc.Catalog.Render("scan.unreachable", finding.StateBad, finding.Evidence{
-			"Host":       target.Host,
-			"HTTPSError": homeError(sc.Recon, "https"),
-			"HTTPError":  homeError(sc.Recon, "http"),
+			"Host":         target.Host,
+			"HTTPSError":   homeError(sc.Recon, "https"),
+			"HTTPError":    homeError(sc.Recon, "http"),
+			"ServerStatus": homeServerError(sc.Recon),
 		})
-		if err == nil {
+		if err == nil && !explained {
 			f.CheckID = "scan.unreachable"
 			f.Target = target.String()
 			f.DetectedAt = time.Now().UTC()
@@ -220,23 +238,34 @@ func runChecks(ctx context.Context, sc *scancore.ScanContext, all []scancore.Che
 			scLocal.SetCheckID(chk.ID())
 			sc.Emit(report.Event{Kind: report.EventCheckStart, CheckID: chk.ID()})
 			res, err := chk.Run(ctx, &scLocal)
-			resultCh <- checkOutcome{id: chk.ID(), res: res, err: err}
+			// Past the deadline recon and the check may both have been cut short.
+			if ctx.Err() != nil && !res.Incomplete {
+				res.Skipped, res.Incomplete, res.SkipReason = true, true, "the scan ran out of time"
+				res.Findings = slices.DeleteFunc(res.Findings, func(f finding.Finding) bool { return f.Outcome == finding.OutcomePass })
+			}
+			if err != nil {
+				res = scancore.CouldNotLook("the check failed: " + err.Error())
+			}
+			if strings.HasPrefix(res.SkipReason, scancore.NoAnswer) && sc.HTTP.DeniesAll() {
+				res.SkipReason += " (the site answers 403 to every unknown address, so it may be blocking spar)"
+			}
+			res.SkipReason = bareURLs(res.SkipReason)
+			resultCh <- checkOutcome{id: chk.ID(), name: chk.Name(), res: res, err: err}
 		}()
 	}
 
 	for range filtered {
 		out := <-resultCh
 		if out.err != nil {
-			sc.Emit(report.Event{Kind: report.EventError, CheckID: out.id, Err: out.err.Error()})
-			sc.Emit(report.Event{Kind: report.EventCheckEnd, CheckID: out.id})
+			sc.Emit(report.Event{Kind: report.EventError, CheckID: out.id, Err: bareURLs(out.err.Error())})
+			sc.Emit(checkEnd(out))
 			continue
 		}
 		if out.res.Skipped {
 			summary.ChecksSkipped++
-			sc.Emit(report.Event{Kind: report.EventCheckEnd, CheckID: out.id, Skipped: true, SkipNote: out.res.SkipReason})
-			continue
+		} else {
+			summary.ChecksRun++
 		}
-		summary.ChecksRun++
 		for _, f := range out.res.Findings {
 			if f.DetectedAt.IsZero() {
 				f.DetectedAt = time.Now().UTC()
@@ -250,16 +279,24 @@ func runChecks(ctx context.Context, sc *scancore.ScanContext, all []scancore.Che
 			fcopy := f
 			sc.Emit(report.Event{Kind: report.EventFinding, CheckID: out.id, Finding: &fcopy})
 		}
-		sc.Emit(report.Event{Kind: report.EventCheckEnd, CheckID: out.id})
+		sc.Emit(checkEnd(out))
 	}
 
 	return summary
 }
 
 type checkOutcome struct {
-	id  string
-	res scancore.CheckResult
-	err error
+	id   string
+	name string
+	res  scancore.CheckResult
+	err  error
+}
+
+func checkEnd(o checkOutcome) report.Event {
+	return report.Event{
+		Kind: report.EventCheckEnd, CheckID: o.id, CheckName: o.name,
+		Skipped: o.res.Skipped, SkipNote: o.res.SkipReason, Incomplete: o.res.Incomplete,
+	}
 }
 
 // mergeSummary folds one summary into another. Used to roll up the generic-
@@ -302,30 +339,69 @@ func filterFn(only, skip []string) func(id string) bool {
 	}
 }
 
-// homeReachable reports whether either scheme's home request actually
-// completed — a 2xx/3xx/4xx/5xx counts (server responded); only timeouts /
-// connection refused / DNS failures count as unreachable.
+var urlInText = regexp.MustCompile(`(?i)(https?://)([^\s"'<>]+)`)
+
+// bareURLs cuts the URLs in a message down to scheme, host and path. The rest
+// can hold passwords and tokens, and the message is stored and shown.
+func bareURLs(s string) string {
+	return urlInText.ReplaceAllStringFunc(s, func(u string) string {
+		m := urlInText.FindStringSubmatch(u)
+		rest := strings.TrimRight(m[2], ",.;:)")
+		end := m[2][len(rest):]
+		if i := strings.IndexAny(rest, "?#"); i >= 0 {
+			rest = rest[:i]
+		}
+		host, path, _ := strings.Cut(rest, "/")
+		if path != "" || strings.HasSuffix(rest, "/") {
+			path = "/" + path
+		}
+		return m[1] + host[strings.LastIndex(host, "@")+1:] + path + end
+	})
+}
+
+// homeReachable reports whether the site is up over either scheme. A 404 or
+// 403 counts; a 5xx does not, as a site that is down says nothing about
+// what it serves when it is up. One working scheme is enough: checks that need
+// the other one end as skipped. So do those that need a page when the site
+// answers 403 to everything; its certificate and DNS can still be judged.
 func homeReachable(r *recon.Result) bool {
 	if r == nil {
 		return false
 	}
-	for _, scheme := range []string{"https", "http"} {
-		info := r.HTTP.Home[scheme]
-		if info != nil && info.Status > 0 && info.Error == "" {
+	for _, home := range r.HTTP.Home {
+		if home.Answered() || home != nil && home.Forbidden {
 			return true
 		}
 	}
 	return false
 }
 
-// homeError returns the recorded fetch error for a given scheme, or "" if
-// recon never recorded one (used to build evidence for scan.unreachable).
+// homeError says why a given scheme gave no usable home page, or "" if recon
+// recorded nothing (used to build evidence for scan.unreachable).
 func homeError(r *recon.Result, scheme string) string {
 	if r == nil {
 		return ""
 	}
-	if info := r.HTTP.Home[scheme]; info != nil {
-		return info.Error
+	info := r.HTTP.Home[scheme]
+	switch {
+	case info == nil:
+		return ""
+	case info.Error == "" && info.Status > 0:
+		return fmt.Sprintf("HTTP %d", info.Status)
 	}
-	return ""
+	return info.Error
+}
+
+// homeServerError returns the status of a home page that answered with a
+// server error, https first, or 0 if neither scheme answered at all.
+func homeServerError(r *recon.Result) int {
+	if r == nil {
+		return 0
+	}
+	for _, scheme := range []string{"https", "http"} {
+		if info := r.HTTP.Home[scheme]; info != nil && info.Error == "" && info.Status > 0 {
+			return info.Status
+		}
+	}
+	return 0
 }

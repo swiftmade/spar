@@ -28,10 +28,16 @@ const MADE_UP_IN_TESTS = new Set([...GUESSED, 'private-key', 'stripe-access-toke
 /** A secret keeps this many locations. With a full list there may be more, somewhere that matters. */
 export const MAX_LOCATIONS = 20;
 
-/** One copy in the app is enough to show it, so every place it was found has to be a test or an example. */
+const filesOf = (f: Pick<Judged, 'file' | 'details'>) => (Array.isArray(f.details.locations) ? (f.details.locations as Array<{ file: string }>).map((l) => l.file) : f.file ? [f.file] : []);
+
+/** Whether a secret is, or once was, somewhere that matters, or may have been: see MAX_LOCATIONS. Stored, as a scan only says where it is now. */
+export const seenOutsideTests = (f: Pick<Judged, 'kind' | 'file' | 'details' | 'seenOutsideTests'>): boolean =>
+  f.kind === 'secret' && (!!f.seenOutsideTests || filesOf(f).length >= MAX_LOCATIONS || filesOf(f).some((x) => !TEST_FILE.test(x) && !EXAMPLE_FILE.test(x)));
+
+/** One copy in the app is enough to show it, so every place it was ever found has to be a test or an example. */
 function secretReason(f: Judged): AutoReason | null {
-  const files = Array.isArray(f.details.locations) ? (f.details.locations as Array<{ file: string }>).map((l) => l.file) : f.file ? [f.file] : [];
-  if (files.length === 0 || files.length >= MAX_LOCATIONS || !f.ruleId) return null;
+  const files = filesOf(f);
+  if (files.length === 0 || files.length >= MAX_LOCATIONS || !f.ruleId || f.seenOutsideTests) return null;
   if (MADE_UP_IN_TESTS.has(f.ruleId) && files.every((x) => TEST_FILE.test(x))) return 'test';
   return GUESSED.has(f.ruleId) && files.every((x) => TEST_FILE.test(x) || EXAMPLE_FILE.test(x)) ? 'example' : null;
 }
@@ -45,6 +51,7 @@ export interface Judged {
   details: { dev?: unknown; fixedVersion?: unknown; locations?: unknown };
   /** Someone moved it back to Open. */
   keepOpen?: boolean;
+  seenOutsideTests?: boolean | null;
 }
 
 /** Null: show it. Malware and what attackers already use are never put aside. */

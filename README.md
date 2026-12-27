@@ -4,8 +4,9 @@ Self-hosted security for small teams. spar checks your GitHub repositories, doma
 free, open-source tools and gives you one list of what to fix, ranked by what attackers actually use.
 
 - **Repositories**: vulnerable dependencies and infrastructure mistakes (trivy), risky code (opengrep) and
-  leaked secrets (gitleaks), on every push, on pull requests and once a week. Scans run in your own GitHub
-  Actions through [swiftmade/spar-action](https://github.com/swiftmade/spar-action); spar never clones your code.
+  leaked secrets (gitleaks), on every push, on pull requests and once a week. The weekly scan also looks for
+  secrets in git history. Scans run in your own GitHub Actions through
+  [swiftmade/spar-action](https://github.com/swiftmade/spar-action); spar never clones your code.
 - **Domains**: headers, TLS, DNS and exposed files, checked every day from outside, and pentests on request.
 - **Servers**: what listens, what is outdated and how it is set up, reported by
   [spar-agent](https://github.com/swiftmade/spar-agent).

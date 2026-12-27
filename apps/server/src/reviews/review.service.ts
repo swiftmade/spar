@@ -7,7 +7,7 @@ import { openPullRequests, orNull } from '../github/github-api.js';
 import { GitHubAppService } from '../github/github-app.service.js';
 import { LICENSES_TOOL } from '../licenses/licenses.service.js';
 import { countIssues, describeIssue, groupIssues, SEVERITY_RANK } from '../scans/grouping.js';
-import { autoReason } from '../scans/auto-ignore.js';
+import { autoReason, seenOutsideTests } from '../scans/auto-ignore.js';
 import { ruleFinder } from '../scans/ignore-rules.js';
 import type { NormalizedFinding, ScanResults } from '../scans/results.js';
 
@@ -44,27 +44,39 @@ export class ReviewService {
     const number = run.pull_requests?.[0]?.number ?? (await this.findForkPr(repo, run, auth));
     if (!number) return 'Pull request scan, but its pull request was not found (closed already?).';
 
-    // Compare with the default branch as spar knows it: findings open or ignored there are not news.
+    // Compare with the default branch as spar knows it: findings open or ignored there are not news. An open secret
+    // that is gone from the code there is: this PR puts it back.
     const baseline = this.db
-      .select({ fingerprint: findings.fingerprint, issueKey: findings.issueKey, tool: findings.tool, status: findings.status })
+      .select({ fingerprint: findings.fingerprint, issueKey: findings.issueKey, tool: findings.tool, kind: findings.kind, status: findings.status, goneAt: findings.goneAt })
       .from(findings)
       .where(and(eq(findings.assetId, repo.assetId), inArray(findings.status, ['open', 'ignored'])))
       .all();
-    const known = new Set(baseline.map((f) => f.fingerprint));
+    const known = new Set(baseline.filter((f) => f.status === 'ignored' || !f.goneAt).map((f) => f.fingerprint));
     // Until licenses were checked on the default branch, spar cannot tell which ones the PR brings.
     const licensesKnown = !!this.db.select().from(assetSources).where(and(eq(assetSources.assetId, repo.assetId), eq(assetSources.source, LICENSES_TOOL))).get();
+    // Whatever its status: a key that was once in the app is real, also where this PR puts it in a test.
+    const real = new Set(
+      this.db
+        .select({ fingerprint: findings.fingerprint, kind: findings.kind, file: findings.file, details: findings.details, seenOutsideTests: findings.seenOutsideTests })
+        .from(findings)
+        .where(and(eq(findings.assetId, repo.assetId), eq(findings.kind, 'secret')))
+        .all()
+        .filter(seenOutsideTests)
+        .map((f) => f.fingerprint),
+    );
     const ruleFor = ruleFinder(this.db, repo.assetId);
     const added = results.findings
-      .filter((f) => !known.has(f.fingerprint) && !ruleFor(f) && !autoReason(f, { host: false, knownExploited: false, epss: null }) && (licensesKnown || f.kind !== 'license'))
+      .filter((f) => !known.has(f.fingerprint) && !ruleFor(f) && !autoReason({ ...f, seenOutsideTests: real.has(f.fingerprint) }, { host: false, knownExploited: false, epss: null }) && (licensesKnown || f.kind !== 'license'))
       .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || a.title.localeCompare(b.title));
     // "Fixed" needs a full scan: opengrep only reports what a PR introduces, so only trivy and gitleaks count.
     const reported = new Set(results.findings.map((f) => f.fingerprint));
     const fullScan = new Set<string>(results.completed.filter((t) => t !== 'opengrep'));
     // Counted as issues, like everywhere else: a vulnerable package once, however many CVEs. An issue is fixed
     // only when every one of its open findings is gone, so bumping a package past one of three CVEs is not a fix.
+    // Nor is taking a secret out of the code: it works until someone rotates it.
     const issues = groupIssues(added);
     const newIssues = issues.length;
-    const fixedIssues = groupIssues(baseline.filter((f) => f.status === 'open')).filter((group) =>
+    const fixedIssues = groupIssues(baseline.filter((f) => f.status === 'open' && f.kind !== 'secret')).filter((group) =>
       group.every((f) => fullScan.has(f.tool) && !reported.has(f.fingerprint)),
     ).length;
 

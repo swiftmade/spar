@@ -38,6 +38,67 @@ describe('parseArtifact', () => {
   });
 });
 
+describe('secrets in git history', () => {
+  const entry = (n: number, extra = {}) => ({ RuleID: 'generic-api-key', Description: 'Generic API key', SecretSha256: String(n).padStart(64, '0'), Commit: 'c'.repeat(40), Date: '2024-01-02T03:04:05Z', Locations: [{ File: 'old.env', StartLine: 3 }], ...extra });
+  const parse = (history: string | object, files = {}, status = ok) =>
+    parseArtifact(zipSync({ 'manifest.json': manifest(status), ...empty, 'gitleaks-history.json': strToU8(typeof history === 'string' ? history : JSON.stringify(history)), ...files }));
+
+  it('are kept apart from what is in the code', () => {
+    const r = parse({ schema: 1, secrets: [entry(1)] });
+    expect(r).toMatchObject({ completed: ['trivy', 'opengrep', 'gitleaks', 'gitleaks-history'], failed: [], findings: [] });
+    expect(r.history).toEqual([
+      {
+        fingerprint: `secret:generic-api-key:${'1'.padStart(64, '0')}`, issueKey: `single:secret:generic-api-key:${'1'.padStart(64, '0')}`,
+        kind: 'secret', tool: 'gitleaks-history', ruleId: 'generic-api-key', title: 'Generic API key', severity: 'high', file: 'old.env', line: 3, vulnerabilityId: null,
+        details: { locations: [{ file: 'old.env', line: 3 }], history: { commit: 'c'.repeat(40), date: '2024-01-02T03:04:05Z' } },
+      },
+    ]);
+  });
+
+  it('have the fingerprint of the same secret in the code', () => {
+    const code = strToU8(JSON.stringify([{ RuleID: 'generic-api-key', File: 'a.env', SecretSha256: entry(1).SecretSha256 }]));
+    const r = parse({ schema: 1, secrets: [entry(1)] }, { 'gitleaks.json': code });
+    expect(r.history![0].fingerprint).toBe(r.findings[0].fingerprint);
+  });
+
+  it('never cost the rest of the scan when their report is missing, broken or too long', () => {
+    expect(parseArtifact(zipSync({ 'manifest.json': manifest(ok), ...empty })).history).toBeUndefined();
+    for (const broken of ['{"schema":1,"secr', '[]', { schema: 1, secrets: [entry(1, { Secret: 'x', SecretSha256: 'no hash' })] }]) {
+      const r = parse(broken);
+      expect(r.history).toBeUndefined();
+      expect(r).toMatchObject({ completed: ['trivy', 'opengrep', 'gitleaks'], failed: [] });
+    }
+    const many = Array.from({ length: 30 }, (_, i) => ({ File: `${i}.env`, StartLine: 1 }));
+    const r = parse({ schema: 1, secrets: Array.from({ length: 1500 }, (_, i) => entry(i, { Locations: many })) });
+    expect(r.history).toHaveLength(1000);
+    expect(r.history![0].details.locations).toHaveLength(20);
+  });
+
+  it('say why nobody looked, when somebody should have', () => {
+    const missed = (history: unknown, files = {}) =>
+      parseArtifact(zipSync({ 'manifest.json': strToU8(JSON.stringify({ schema: 1, history, tools: Object.fromEntries(Object.keys(ok).map((t) => [t, { version: '1', status: 'ok' }])) })), ...empty, ...files })).historyMissed;
+    expect(missed('failed')).toBe('failed');
+    expect(missed('shallow')).toBe('shallow');
+    expect(missed('ok')).toBe('failed'); // its report is not there
+    expect(missed('ok', { 'gitleaks-history.json': strToU8('{"schema":1,"secr') })).toBe('failed');
+    expect(missed('ok', { 'gitleaks-history.json': strToU8('{"schema":1,"secrets":[]}') })).toBeUndefined();
+    // Not due, an action from before this, or one from after it.
+    for (const other of [undefined, null, 'something new']) expect(missed(other)).toBeUndefined();
+  });
+
+  it('are one finding each, however often the report lists them', () => {
+    const r = parse({ schema: 1, secrets: [entry(1), entry(1, { Locations: [{ File: 'b.env', StartLine: 1 }] })] });
+    expect(r.history).toHaveLength(1);
+    expect(r.history![0].details.locations).toEqual([{ file: 'old.env', line: 3 }, { file: 'b.env', line: 1 }]);
+  });
+
+  it('say nothing without a complete scan of the code, which tells what is only in history', () => {
+    const r = parse({ schema: 1, secrets: [entry(1)] }, {}, { ...ok, gitleaks: 'failed' });
+    expect(r).toMatchObject({ completed: ['trivy', 'opengrep'], failed: ['gitleaks'] });
+    expect(r.history).toBeUndefined();
+  });
+});
+
 describe('upgradeTarget', () => {
   it('compares versions numerically', () => {
     expect(compareVersions('1.10.0', '1.9.3')).toBeGreaterThan(0);

@@ -28,8 +28,10 @@ export const isUrgent = (i: { severity: Severity; knownExploited: boolean }) => 
 
 const PROMPT_LABEL = 'Copy prompt for AI agent';
 
-/** Fixed because someone said so, which no scan has confirmed yet. */
+/** Fixed because someone said so, which no scan has confirmed yet. For a secret none ever will. */
 const isMarkedFixed = (i: Issue) => i.findings.some((f) => f.status === 'fixed' && f.markedFixedAt);
+/** A secret spar never saw in the code itself, or had closed by itself before it looked through history. */
+const onlyInHistory = (f: Finding) => f.tool === 'gitleaks-history';
 /** What can be decided from a list: anything open or ignored; of the fixed, only what a person marked so. */
 const selectable = (i: Issue) => i.findings[0].status !== 'fixed' || isMarkedFixed(i);
 
@@ -121,7 +123,7 @@ const keeping = (issues: Issue[], keep: boolean) => ({
   undo: () => api.decide(targets(issues), { action: 'keep', keep: !keep }),
 });
 
-const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+export const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
 export type Focus = 'urgent' | 'new' | null;
 
@@ -456,7 +458,8 @@ function IssueRow({ issue, showAsset }: { issue: Issue; showAsset: boolean }) {
             <span>{KIND[issue.kind]}</span>
             {issue.autoReason && <span className="tag">{AUTO_LABEL[issue.autoReason]}</span>}
             {first.status === 'open' && issue.findings.some((f) => f.reopenedAt) && <span className="warn-text">came back</span>}
-            {isMarkedFixed(issue) && <span>marked fixed, waiting for a scan</span>}
+            {first.status === 'open' && first.goneAt && <span>{onlyInHistory(first) ? 'only in git history' : 'no longer in the code'}</span>}
+            {isMarkedFixed(issue) && <span>{issue.kind === 'secret' ? 'marked fixed' : 'marked fixed, waiting for a scan'}</span>}
             {issue.file && (
               <code>
                 {issue.file}
@@ -523,13 +526,26 @@ function IssueDetail({ issue }: { issue: Issue }) {
       )}
       {back && (
         <p className="hint warn-text">
-          {back.markedFixedAt ? `Marked fixed ${ago(back.markedFixedAt)}, but a scan ${ago(back.reopenedAt!)} still found it.` : `This was fixed before, and came back ${ago(back.reopenedAt!)}.`}
+          {back.markedFixedAt ? `Marked fixed ${ago(back.markedFixedAt)}, but a scan ${ago(back.reopenedAt!)} ${issue.kind === 'secret' ? 'found it in the code' : 'still found it'}.` : `This was fixed before, and came back ${ago(back.reopenedAt!)}.`}
           {back.fixedNote && (
             <>
               {' '}
               The note was: <Note text={back.fixedNote} />
             </>
           )}
+        </p>
+      )}
+      {first.status === 'open' && first.goneAt && (
+        <p className="hint warn-text">
+          {onlyInHistory(first) ? 'Only in git history.' : `A scan ${ago(first.goneAt)} no longer found it in the code${first.details.history ? ', but it is still in git history' : ''}.`}
+          {first.details.history && (
+            <>
+              {' '}
+              It was first committed in <code>{first.details.history.commit.slice(0, 7)}</code>
+              {first.details.history.date && ` on ${date(first.details.history.date)}`}.
+            </>
+          )}{' '}
+          It works until it is replaced and revoked. Was that done? Then mark it fixed.
         </p>
       )}
       {expired && (
@@ -619,7 +635,7 @@ function FindingDetail({ finding: f }: { finding: Finding }) {
       )}
       {(d.snippet || d.locations) && (
         <section>
-          <h3>Where it is</h3>
+          <h3>{f.goneAt ? 'Where it was' : 'Where it is'}</h3>
           {d.snippet && (
             <>
               <p className="mono hint">

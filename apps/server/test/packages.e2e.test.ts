@@ -201,12 +201,12 @@ describe('licenses and SBOMs', () => {
   describe('decisions', () => {
     let [one, two] = [0, 0];
     const HOUR = 3600_000;
-    const secret = (name: string): NormalizedFinding => ({ fingerprint: `secret:${name}`, issueKey: `single:secret:${name}`, kind: 'secret', tool: 'gitleaks', ruleId: name, title: name, severity: 'high', file: '.env', line: 1, vulnerabilityId: null, details: {} });
+    const code = (name: string): NormalizedFinding => ({ fingerprint: `code:${name}`, issueKey: `single:code:${name}`, kind: 'code', tool: 'opengrep', ruleId: name, title: name, severity: 'high', file: 'app.js', line: 1, vulnerabilityId: null, details: {} });
     const look = (id: number, names: string[], at = new Date(Date.now() + HOUR), opts = {}) =>
-      app.get(FindingsStore).apply(id, { completed: ['gitleaks'], failed: [], findings: names.map(secret) }, at, null, opts);
+      app.get(FindingsStore).apply(id, { completed: ['opengrep'], failed: [], findings: names.map(code) }, at, null, opts);
     const list = async (id: number, status: string) =>
       ((await agent.get(`/api/assets/${id}?status=${status}`).expect(200)).body.issues as Array<{ title: string; findings: Array<{ markedFixedAt: string | null; reopenedAt: string | null }> }>).map((i) => ({ title: i.title, marked: !!i.findings[0].markedFixedAt, back: !!i.findings[0].reopenedAt }));
-    const decide = (action: string, on: Array<[number, string]>, extra = {}) => agent.post('/api/issues').send({ action, issues: on.map(([assetId, name]) => ({ assetId, key: `single:secret:${name}` })), ...extra });
+    const decide = (action: string, on: Array<[number, string]>, extra = {}) => agent.post('/api/issues').send({ action, issues: on.map(([assetId, name]) => ({ assetId, key: `single:code:${name}` })), ...extra });
 
     beforeAll(() => {
       [one, two] = ['acme/one', 'acme/two'].map(repository);
@@ -297,6 +297,7 @@ describe('licenses and SBOMs', () => {
       await decide('ignore', at('code', 'eval', 'b.js', 1), { reason: 'We know', scope: 'asset' }).expect(200);
       look(at('code', 'eval', 'c.js', 1), at('secret', 'aws', 'prod.env', 1));
       expect(await titles()).toEqual(['aws prod.env 1']);
+      await decide('fixed', at('secret', 'aws', 'prod.env', 1)).expect(200); // no scan closes a secret
     });
 
     it('brings back what was ignored for a while, with the reason, and drops the rule', async () => {

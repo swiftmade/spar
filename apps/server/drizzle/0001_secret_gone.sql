@@ -1,0 +1,1 @@
+ALTER TABLE `findings` ADD `gone_at` integer;

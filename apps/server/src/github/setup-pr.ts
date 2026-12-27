@@ -55,8 +55,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Full history only on pull requests, where only issues the PR introduces are reported.
-          fetch-depth: \${{ github.event_name == 'pull_request' && '0' || '1' }}
+          # Full history on pull requests, to report only issues the PR introduces, and on the weekly scan, to find
+          # secrets in it.
+          fetch-depth: \${{ (github.event_name == 'pull_request' || github.event_name == 'schedule') && '0' || '1' }}
       - uses: ${actionRef}
         with:
           job: \${{ inputs.job }}
@@ -70,7 +71,7 @@ const PR_BODY = (update: boolean, scanTime: string) =>
     : `This PR adds spar's workflow, \`${WORKFLOW_PATH}\`.`) +
   `
 
-**What it does once merged:** runs open-source security scanners (trivy, opengrep, gitleaks) in this repository's GitHub Actions on pull requests, on pushes to the default branch and once a week overnight (${scanTime}). spar collects the results through the GitHub API.
+**What it does once merged:** runs open-source security scanners (trivy, opengrep, gitleaks) in this repository's GitHub Actions on pull requests, on pushes to the default branch and once a week overnight (${scanTime}). The weekly scan also looks for secrets in the git history. spar collects the results through the GitHub API.
 
 **What it does not do:** spar never clones your code. It reads the scan results, which include the lines a code finding points at. The workflow has read-only access to the repository.
 

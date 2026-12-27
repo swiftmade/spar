@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { api, type AssetPage as Page, type HostFacts, type MaintenanceWindow } from './api';
 import { ago, healthOfSummary } from './health';
-import { AssetIssues } from './issues';
+import { AssetIssues, date } from './issues';
 import { PackagesTab } from './packages';
 import { PageHeader } from './pages';
 import { AssetIcon, ASSET_LABEL, Copy, Fact, Menu, Section, Status, Tabs } from './primitives';
@@ -78,6 +78,14 @@ export function AssetPage({ assetId, tab }: { assetId: number; tab: Tab | null }
         }
       />
       {scan.error && <p className="notice bad">{scan.error.message}</p>}
+      {page.historyMissed && (
+        <p className="notice">
+          spar could not search the git history here for secrets since {date(page.historyMissed.since)}.{' '}
+          {page.historyMissed.reason === 'shallow'
+            ? 'The workflow does not check it out in full. Merge spar’s update PR to change that.'
+            : 'The search failed or took too long. It tries again every week, and the runs on GitHub say more.'}
+        </p>
+      )}
       <Tabs<Tab>
         value={current}
         onChange={go}

@@ -57,18 +57,19 @@ const opengrep = (results: Array<[rule: string, path: string, line: number, code
   errors: [],
 });
 const SECRET_HASH = 'a'.repeat(64);
-const gitleaks = (files: string[]) =>
-  files.map((File, i) => ({ RuleID: 'generic-api-key', Description: 'Generic API key', File, StartLine: i + 1, SecretSha256: SECRET_HASH }));
+const gitleaks = (files: string[], SecretSha256 = SECRET_HASH) =>
+  files.map((File, i) => ({ RuleID: 'generic-api-key', Description: 'Generic API key', File, StartLine: i + 1, SecretSha256 }));
 
-function artifact(reports: { trivy?: unknown; opengrep?: unknown; gitleaks?: unknown }, failed: string[] = []) {
+function artifact(reports: { trivy?: unknown; opengrep?: unknown; gitleaks?: unknown }, failed: string[] = [], history?: { status: string; secrets?: unknown[] }) {
   const files: Record<string, Uint8Array> = {};
+  if (history?.secrets) files['gitleaks-history.json'] = strToU8(JSON.stringify({ schema: 1, secrets: history.secrets }));
   const tools: Record<string, { version: string; status: string }> = {};
   for (const tool of ['trivy', 'opengrep', 'gitleaks'] as const) {
     const ok = !failed.includes(tool) && reports[tool] !== undefined;
     tools[tool] = { version: '1.0', status: ok ? 'ok' : 'failed' };
     if (ok) files[`${tool}.json`] = strToU8(JSON.stringify(reports[tool]));
   }
-  files['manifest.json'] = strToU8(JSON.stringify({ schema: 1, event: 'push', tools }));
+  files['manifest.json'] = strToU8(JSON.stringify({ schema: 1, event: 'push', history: history?.status ?? null, tools }));
   return zipSync(files);
 }
 
@@ -155,6 +156,11 @@ describe('M2: scans in CI, collected by spar', () => {
       const workflow = parse(gh.prs.find((p) => p.repo === 'acme/api')!.files[WORKFLOW_PATH]);
       expect(workflow.permissions).toEqual({ contents: 'read' });
       expect(workflow.jobs.spar.steps[1]).toEqual({ uses: 'swiftmade/spar-action@v1', with: { job: '${{ inputs.job }}' } });
+    });
+
+    it('checks out the full history on pull requests and the weekly scan only', () => {
+      const workflow = parse(gh.prs.find((p) => p.repo === 'acme/api')!.files[WORKFLOW_PATH]);
+      expect(workflow.jobs.spar.steps[0].with).toEqual({ 'fetch-depth': "${{ (github.event_name == 'pull_request' || github.event_name == 'schedule') && '0' || '1' }}" });
     });
 
     it('replaces an outdated workflow through an update PR', async () => {
@@ -301,7 +307,10 @@ describe('M2: scans in CI, collected by spar', () => {
       });
       await scans.collect(201);
       const open = (await findingsOf(201)).findings;
-      expect(open.map((f: { ruleId: string }) => f.ruleId).sort()).toEqual(['CVE-2020-8203', 'spar.js.eval-with-expression']);
+      // The secret is gone from the code, which does not make it safe: only a person closes it.
+      expect(open.map((f: { ruleId: string }) => f.ruleId).sort()).toEqual(['CVE-2020-8203', 'generic-api-key', 'spar.js.eval-with-expression']);
+      const { issueKey } = open.find((f: { kind: string }) => f.kind === 'secret');
+      await agent.post('/api/issues').send({ action: 'fixed', issues: [{ assetId: assetOf(201), key: issueKey }] }).expect(200, { changed: 1 });
       // Same code on another line is the same finding, now pointing at the new line.
       expect(open.find((f: { ruleId: string }) => f.ruleId === 'spar.js.eval-with-expression').line).toBe(9);
     });
@@ -574,10 +583,120 @@ describe('M2: scans in CI, collected by spar', () => {
       expect(commentOn(7)[0].body).toContain('fixes **1** existing issue');
     });
 
+    it('does not credit a PR for removing a secret, but reports one that puts it back', async () => {
+      const hash = 'b'.repeat(64);
+      const leak = { ...empty, gitleaks: gitleaks(['config/b.env'], hash) };
+      addRun('api', { artifact: artifact(leak) });
+      await scans.collect(201);
+      prRun(12, { ...leak, opengrep: opengrep([['spar.js.eval-with-expression', 'src/new.js', 4, 'eval(x)']]) });
+      await scans.collect(201);
+      expect(commentOn(12)[0].body).toContain('adds **1 new issue**'); // the secret is on the default branch already
+      prRun(12, empty); // removes the secret
+      await scans.collect(201);
+      expect(commentOn(12)[0].body).not.toContain('fixes');
+
+      addRun('api', { artifact: artifact(empty) }); // gone from the default branch, still open
+      await scans.collect(201);
+      prRun(13, leak);
+      await scans.collect(201);
+      expect(commentOn(13)[0].body).toContain('**Secret:** Generic API key');
+      prRun(14, { ...empty, gitleaks: gitleaks(['test/b.test.env'], hash) }); // was in the app, so it is real in a test too
+      await scans.collect(201);
+      expect(commentOn(14)[0].body).toContain('**Secret:** Generic API key');
+      prRun(15, { ...empty, gitleaks: gitleaks(['test/c.test.env'], 'c'.repeat(64)) }); // never anywhere else: made up
+      await scans.collect(201);
+      expect(commentOn(15)).toEqual([]);
+      await agent.post('/api/issues').send({ action: 'fixed', issues: [{ assetId: assetOf(201), key: `single:secret:generic-api-key:${hash}` }] }).expect(200, { changed: 1 });
+    });
+
     it('lists reviewed pull requests on the repository page', async () => {
       const { pullRequests } = await findingsOf(201);
-      expect(pullRequests.map((p: { number: number }) => p.number).sort((a: number, b: number) => a - b)).toEqual([7, 9, 10, 11]);
+      expect(pullRequests.map((p: { number: number }) => p.number).sort((a: number, b: number) => a - b)).toEqual([7, 9, 10, 11, 12, 13, 14]);
       expect(pullRequests.find((p: { number: number }) => p.number === 7)).toMatchObject({ newCount: 0, fixedCount: 1 });
+    });
+  });
+
+  describe('secrets in git history, on the weekly scan', () => {
+    const nothing = { trivy: trivy([]), opengrep: opengrep([]), gitleaks: [] };
+    const hash = (n: number) => String(n).repeat(64);
+    const inHistory = (n: number, file = 'old/app.env') => ({ RuleID: 'generic-api-key', Description: `Key ${n}`, SecretSha256: hash(n), Commit: 'c'.repeat(40), Date: '2024-01-02T03:04:05Z', Locations: [{ File: file, StartLine: 1 }] });
+    const secretsOf = async () => (await findingsOf(201)).findings.filter((f: { kind: string }) => f.kind === 'secret');
+    const markFixed = (n: number) => agent.post('/api/issues').send({ action: 'fixed', issues: [{ assetId: assetOf(201), key: `single:secret:generic-api-key:${hash(n)}` }] }).expect(200, { changed: 1 });
+    const noteOf = async (extra: Partial<FakeRun>) => {
+      addRun('api', extra);
+      await scans.collect(201);
+      return (await findingsOf(201)).lastRun.note;
+    };
+    /** A weekly scan that is still running while a newer one is collected, and is there once `finish` is called. */
+    const slow = (extra: Partial<FakeRun>) => {
+      const run = addRun('api', { event: 'schedule', ...extra });
+      gh.runs.splice(gh.runs.indexOf(run), 1);
+      return { run, finish: async () => (gh.runs.push(run), scans.collect(201)) };
+    };
+    const recorded = (id: number) => db().prepare('select status, note from scan_runs where id = ?').get(id);
+
+    it('says on the repository page when nobody could look, but not when it was not due', async () => {
+      expect(await noteOf({ event: 'schedule', artifact: artifact(nothing, [], { status: 'ok', secrets: [] }) })).toBeNull();
+      expect(await noteOf({ artifact: artifact(nothing) })).toBeNull();
+      expect(await noteOf({ event: 'schedule', artifact: artifact(nothing, [], { status: 'failed' }) })).toMatch(/git history/i);
+      expect(await noteOf({ event: 'schedule', artifact: artifact(nothing, [], { status: 'shallow' }) })).toMatch(/in full/);
+      expect(await noteOf({ event: 'schedule', artifact: artifact(nothing, ['opengrep'], { status: 'failed' }) })).toMatch(/opengrep.*git history/i);
+    });
+
+    it('keeps saying so until a weekly scan could look, whatever is scanned in between', async () => {
+      const missed = async () => (await findingsOf(201)).historyMissed;
+      const weekly = async (status: 'ok' | 'failed' | 'shallow') => {
+        addRun('api', { event: 'schedule', artifact: artifact(nothing, [], { status, ...(status === 'ok' && { secrets: [] }) }) });
+        await scans.collect(201);
+      };
+      await weekly('ok');
+      expect(await missed()).toBeNull();
+      await weekly('failed');
+      const first = await missed();
+      expect(first).toEqual({ reason: 'failed', since: expect.any(String) });
+      addRun('api', { artifact: artifact(nothing) });
+      await scans.collect(201);
+      expect(await missed()).toEqual(first);
+      await weekly('shallow');
+      expect(await missed()).toEqual({ reason: 'shallow', since: first.since });
+      await weekly('ok');
+      expect(await missed()).toBeNull();
+
+      const { finish } = slow({ artifact: artifact(nothing, [], { status: 'failed' }) }); // overtaken by a push
+      addRun('api', { artifact: artifact(nothing) });
+      await scans.collect(201);
+      await finish();
+      expect(await missed()).toMatchObject({ reason: 'failed' });
+      await weekly('ok');
+    });
+
+    it('takes only that from a weekly scan that finished after a newer one, and once', async () => {
+      const { run, finish } = slow({ artifact: artifact({ ...nothing, opengrep: opengrep([['spar.js.eval-with-expression', 'src/gone.js', 4, 'eval(gone)']]) }, [], { status: 'ok', secrets: [inHistory(1), inHistory(2)] }) });
+      addRun('api', { artifact: artifact({ ...nothing, gitleaks: gitleaks(['src/now.env'], hash(2)) }) });
+      await scans.collect(201);
+      await finish();
+      expect((await secretsOf()).sort((a: { ruleId: string; file: string }, b: { file: string }) => a.file.localeCompare(b.file))).toMatchObject([
+        { title: 'Key 1', file: 'old/app.env', goneAt: expect.any(String) },
+        { file: 'src/now.env', goneAt: null },
+      ]);
+      expect((await findingsOf(201)).findings.map((f: { file: string }) => f.file)).not.toContain('src/gone.js');
+      expect(recorded(run.id)).toEqual({ status: 'skipped', note: expect.stringMatching(/newer scan.*git history/i) });
+      const calls = gh.calls.length;
+      await scans.collect(201);
+      expect(gh.calls.slice(calls).filter((c) => c.includes('/artifacts'))).toEqual([]);
+      await markFixed(1);
+      await markFixed(2);
+    });
+
+    it('skips such a scan when it has nothing to take', async () => {
+      for (const extra of [{}, { artifact: zipSync({ 'manifest.json': strToU8('{"schema": 99}') }) }, { artifact: artifact(nothing, [], { status: 'failed' }) }, { event: 'push', artifact: artifact(nothing) }]) {
+        const { run, finish } = slow(extra);
+        addRun('api', { artifact: artifact(nothing) });
+        await scans.collect(201);
+        await finish();
+        expect(recorded(run.id)).toMatchObject({ status: 'skipped', note: expect.stringContaining('A newer scan was already applied.') });
+      }
+      expect(await secretsOf()).toEqual([]);
     });
   });
 

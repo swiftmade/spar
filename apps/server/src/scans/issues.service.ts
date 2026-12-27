@@ -185,6 +185,7 @@ export class IssuesService {
         locations: sql<string | null>`case when ${findings.kind} = 'secret' then ${findings.details} ->> 'locations' end`,
         vulnerabilityId: findings.vulnerabilityId,
         keepOpen: findings.keepOpen,
+        seenOutsideTests: findings.seenOutsideTests,
         dev: sql<number | null>`${findings.details} ->> 'dev'`,
         fixedVersion: sql<string | null>`${findings.details} ->> 'fixedVersion'`,
         assetType: assets.type,

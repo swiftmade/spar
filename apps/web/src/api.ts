@@ -94,6 +94,8 @@ export interface Finding {
     cwe?: string[];
     snippet?: string;
     locations?: Array<{ file: string; line: number | null }>;
+    /** Secrets that are in git history but not in the code: the first commit with it. */
+    history?: { commit: string; date: string | null };
     /** Dependencies matched against OSV: the advisories merged into this finding, and a note when none rated it. */
     advisories?: string[];
     severityNote?: string;
@@ -120,12 +122,14 @@ export interface Finding {
   justification: Justification | null;
   firstSeenAt: string;
   fixedAt: string | null;
-  /** Someone said it is fixed; the next scan confirms it or reopens it. */
+  /** Someone said it is fixed; the next scan confirms it or reopens it. Stays on a secret, which no scan can confirm. */
   markedFixedAt: string | null;
   /** How it was fixed, from whoever marked it so. */
   fixedNote: string | null;
   /** Open again after having been fixed, or marked so. */
   reopenedAt: string | null;
+  /** Secrets: when a scan first saw it gone from the code, or found it only in git history. It still works until someone rotates it. */
+  goneAt: string | null;
   knownExploited: boolean;
   epss: number | null;
 }
@@ -226,6 +230,8 @@ export interface AssetPage {
   scanning: boolean;
   pullRequests: Array<{ number: number; url: string; newCount: number; fixedCount: number; updatedAt: string }>;
   intelError: string | null;
+  /** Set while the weekly look for secrets in git history does not work: the checkout is not in full, or it went wrong. */
+  historyMissed: { reason: 'shallow' | 'failed'; since: string } | null;
   issues: Issue[];
   autoIgnored: AutoIgnored;
   standing: Standing;

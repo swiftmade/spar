@@ -1,0 +1,1 @@
+ALTER TABLE `findings` ADD `seen_outside_tests` integer;

@@ -15,7 +15,7 @@ import { LicensesService } from '../licenses/licenses.service.js';
 import { ReleasesService } from '../releases/releases.service.js';
 import { FindingsStore } from './findings-store.js';
 import { IntelService } from './intel.service.js';
-import { parseArtifact, type ScanResults } from './results.js';
+import { HISTORY_TOOL, parseArtifact, type ScanResults } from './results.js';
 
 const ARTIFACT = 'spar-results';
 const MAX_RUN_PAGES = 5;
@@ -26,6 +26,12 @@ const SCAN_GIVE_UP_MS = 60 * 60 * 1000;
 const SCAN_FOLLOW_MS = 15 * 1000;
 /** Events whose runs scan the default branch as it is: the only runs that update findings for now. */
 const BRANCH_EVENTS = new Set(['push', 'schedule', 'workflow_dispatch']);
+
+const HISTORY_MISSED = {
+  shallow: 'Git history was not searched for secrets: the workflow does not check it out in full. Merge spar’s update PR to change that.',
+  failed: 'Searching git history for secrets failed or took too long. The run on GitHub says more.',
+};
+const missed = (r: ScanResults) => (r.historyMissed ? HISTORY_MISSED[r.historyMissed] : null);
 
 interface GhRun extends PrRun {
   event: string;
@@ -167,7 +173,9 @@ export class ScanService implements OnApplicationBootstrap, OnApplicationShutdow
   }
 
   private async ingest(repo: Repository, run: GhRun, auth: string): Promise<void> {
+    let superseded = false;
     const record = (status: (typeof scanRuns.$inferInsert)['status'], note: string | null, findingCount: number | null = null) => {
+      if (superseded) [status, note] = ['skipped', ['A newer scan was already applied.', note].filter(Boolean).join(' ')];
       if (release && status !== 'ingested') this.releases.fail(release, note ?? 'The scan failed.');
       const values = { status, note, findingCount, attempt: run.run_attempt ?? 1, completedAt: new Date(run.updated_at) };
       this.db
@@ -189,7 +197,9 @@ export class ScanService implements OnApplicationBootstrap, OnApplicationShutdow
         .from(scanRuns)
         .where(and(eq(scanRuns.assetId, repo.assetId), eq(scanRuns.status, 'ingested'), notInArray(scanRuns.event, OTHER_EVENTS)))
         .get()?.id;
-      if (newest && run.id < newest) return void record('skipped', 'A newer scan was already applied.');
+      superseded = !!newest && run.id < newest;
+      // Only weekly scans look at git history, which takes long and is no less true once a newer scan was applied.
+      if (superseded && run.event !== 'schedule') return void record('skipped', null);
     }
 
     const { artifacts } = await this.github.api.request<{
@@ -210,6 +220,11 @@ export class ScanService implements OnApplicationBootstrap, OnApplicationShutdow
     }
 
     if (release) return void record('ingested', await this.releases.keep(repo, release, run.head_sha, results));
+    if (superseded) {
+      const { history, historyMissed } = results;
+      if (history || historyMissed) this.store.apply(repo.assetId, { completed: history ? [HISTORY_TOOL] : [], failed: [], findings: [], history, historyMissed }, new Date(run.updated_at), run.id);
+      return void record('skipped', results.history ? 'Only its look at git history was used.' : missed(results));
+    }
 
     // Dependencies matched the same way on PRs and the default branch, so a PR review compares like with like.
     results = await this.licenses.resolve(await this.osv.resolve(results), repo.assetId);
@@ -220,7 +235,7 @@ export class ScanService implements OnApplicationBootstrap, OnApplicationShutdow
     const applied = this.store.apply(repo.assetId, results, new Date(run.updated_at), run.id);
     record(
       'ingested',
-      results.failed.length ? `Did not complete: ${results.failed.join(', ')}. Their earlier findings were kept open.` : null,
+      [results.failed.length > 0 && `Did not complete: ${results.failed.join(', ')}. Their earlier findings were kept open.`, missed(results)].filter(Boolean).join(' ') || null,
       results.findings.length,
     );
     void this.alerts.afterApply(repo.assetId, applied).catch((e) => this.log.warn(`Alerts failed: ${(e as Error).message}`));

@@ -1,9 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { and, eq, gt, inArray, isNull, or } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lte, or } from 'drizzle-orm';
 import { CONFIG, type Config } from '../config.js';
 import { DB, type Db } from '../db/db.module.js';
 import { alerts, assetProjects, assets, findings, projects, vulnerabilityIntel } from '../db/schema.js';
-import type { Applied } from '../scans/findings-store.js';
+import { ALERT_PAUSE_MS, type Applied } from '../scans/findings-store.js';
 import { describeIssue } from '../scans/grouping.js';
 import { IntelService } from '../scans/intel.service.js';
 import { autoReason } from '../scans/auto-ignore.js';
@@ -11,17 +11,24 @@ import { IgnoreRulesService } from '../scans/ignore-rules.js';
 import { SerialQueue } from '../serial-queue.js';
 import { SettingsService } from '../settings/settings.service.js';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * How long an alert is tried, from when it may be sent. Longer than the time between two daily runs (up to 25
+ * hours, plus how long they take): an alert held for ALERT_PAUSE_MS may have only the daily run to send it.
+ */
+const RETRY_MS = 36 * 60 * 60 * 1000;
 const MAX_LINES = 15;
 
-type Reason = (typeof alerts.$inferSelect)['reason'];
+type Alert = typeof alerts.$inferSelect;
+type Reason = Alert['reason'];
 
 /**
  * Tells the team about news only. A finding alerts once per reason: when it is critical, and when it is
- * exploited in the wild (CISA KEV), including when KEV adds it later. It does not alert when it is part of
- * an asset's baseline (see FindingsStore.apply), when it was there before alerts existed (migration 0008), or
- * when its issue is ignored. One message per run, grouped by issue; alerts that could not be delivered are
- * retried for a day and then dropped, so a webhook set up later does not flush old news.
+ * exploited in the wild (CISA KEV), including when KEV adds it later. It alerts again when a scan finds it back
+ * after it was fixed, or marked so, but not when a person reopens it or an ignore expires. That is at most once
+ * a day: a return sooner after the last alert waits, and is dropped if it is fixed by then. It does not alert
+ * when it is part of an asset's baseline (see FindingsStore.apply), when it was there before alerts existed
+ * (migration 0008), or when its issue is ignored. One message per run, grouped by issue; alerts that could not
+ * be delivered are retried for RETRY_MS and then dropped, so a webhook set up later does not flush old news.
  */
 @Injectable()
 export class AlertsService {
@@ -63,6 +70,7 @@ export class AlertsService {
         file: findings.file,
         vulnerabilityId: findings.vulnerabilityId,
         details: findings.details,
+        reopenedAt: findings.reopenedAt,
         exploited: vulnerabilityIntel.knownExploited,
       })
       .from(findings)
@@ -91,44 +99,44 @@ export class AlertsService {
       if (f.exploited) reasons.push('exploited');
       for (const reason of reasons) {
         if (recorded.has(`${f.assetId}\0${f.fingerprint}\0${reason}`)) continue;
-        rows.push({ assetId: f.assetId, fingerprint: f.fingerprint, reason, createdAt: now, baseline: assetId === f.assetId && isBaseline.has(f.fingerprint) });
+        rows.push({ assetId: f.assetId, fingerprint: f.fingerprint, reason, createdAt: now, baseline: assetId === f.assetId && isBaseline.has(f.fingerprint) && !f.reopenedAt });
       }
     }
     for (let i = 0; i < rows.length; i += 500) this.db.insert(alerts).values(rows.slice(i, i + 500)).onConflictDoNothing().run();
     if (deliver) await this.deliver(now);
   }
 
-  /** Sends pending alerts younger than a day, in one message. */
+  /** Sends the alerts whose time has come, in one message. */
   private async deliver(now: Date): Promise<void> {
     const url = this.settings.alertWebhook();
     if (!url) return;
     const pending = this.db
       .select()
       .from(alerts)
-      .where(and(isNull(alerts.sentAt), eq(alerts.baseline, false), gt(alerts.createdAt, new Date(now.getTime() - DAY_MS))))
+      .where(and(isNull(alerts.sentAt), eq(alerts.baseline, false), lte(alerts.createdAt, now), gt(alerts.createdAt, new Date(now.getTime() - RETRY_MS))))
       .all();
     if (pending.length === 0) return;
-    const text = this.compose(pending);
-    if (!text) return;
+    const message = this.compose(pending);
+    if (!message) return;
     try {
-      await this.post(url, text);
+      await this.post(url, message.text);
       this.lastError = null;
     } catch (e) {
       this.lastError = (e as Error).message;
-      this.log.warn(`Sending alerts failed (retried on the next run for up to a day): ${this.lastError}`);
+      this.log.warn(`Sending alerts failed (retried on the next run for about a day): ${this.lastError}`);
       return;
     }
-    for (const a of pending) {
-      this.db
-        .update(alerts)
-        .set({ sentAt: now })
-        .where(and(eq(alerts.assetId, a.assetId), eq(alerts.fingerprint, a.fingerprint), eq(alerts.reason, a.reason)))
-        .run();
+    for (const a of message.told) {
+      const row = and(eq(alerts.assetId, a.assetId), eq(alerts.fingerprint, a.fingerprint), eq(alerts.reason, a.reason));
+      const same = a.returnedAt ? eq(alerts.returnedAt, a.returnedAt) : isNull(alerts.returnedAt);
+      const { changes } = this.db.update(alerts).set({ sentAt: now }).where(and(row, same)).run();
+      // It came back while the message was on its way: that return waits, like any other this soon.
+      if (!changes) this.db.update(alerts).set({ createdAt: new Date(now.getTime() + ALERT_PAUSE_MS) }).where(row).run();
     }
   }
 
-  /** One line per issue: what it is, why it alerts, where it is, and a link. Null if nothing is still open. */
-  private compose(pending: Array<typeof alerts.$inferSelect>): string | null {
+  /** One line per issue: what it is, why it alerts, where it is, and a link; and the alerts it tells of. Null if nothing is still news. */
+  private compose(pending: Alert[]): { text: string; told: Alert[] } | null {
     const assetIds = [...new Set(pending.map((a) => a.assetId))];
     const open = this.db
       .select()
@@ -146,28 +154,33 @@ export class AlertsService {
         .all(),
       (p) => p.assetId,
     );
-    const issues = new Map<string, { assetId: number; issueKey: string; reasons: Set<Reason> }>();
+    const issues = new Map<string, { assetId: number; issueKey: string; reasons: Set<Reason>; back: Set<string> }>();
+    const told: Alert[] = [];
     for (const a of pending) {
       const f = byFingerprint.get(`${a.assetId}\0${a.fingerprint}`);
       if (!f) continue; // fixed or ignored since
+      if (a.reason === 'critical' && f.severity !== 'critical') continue; // came back as less
       const key = `${a.assetId}\0${f.issueKey}`;
-      const issue = issues.get(key) ?? { assetId: a.assetId, issueKey: f.issueKey, reasons: new Set<Reason>() };
+      const issue = issues.get(key) ?? { assetId: a.assetId, issueKey: f.issueKey, reasons: new Set<Reason>(), back: new Set<string>() };
       issue.reasons.add(a.reason);
+      if (a.returnedAt) issue.back.add(f.markedFixedAt ? 'marked fixed, but still there' : 'came back');
       issues.set(key, issue);
+      told.push(a);
     }
     if (issues.size === 0) return null;
     const lines = [...issues.values()]
       .sort((a, b) => Number(b.reasons.has('exploited')) - Number(a.reasons.has('exploited')))
       .map((i) => {
         const { title } = describeIssue(open.filter((f) => f.assetId === i.assetId && f.issueKey === i.issueKey));
-        const why = [i.reasons.has('exploited') && 'exploited in the wild', i.reasons.has('critical') && 'critical'].filter(Boolean).join(', ');
+        const why = [i.reasons.has('exploited') && 'exploited in the wild', i.reasons.has('critical') && 'critical', ...i.back].filter(Boolean).join(', ');
         const where = [names.get(i.assetId), ...(projectNames.get(i.assetId) ?? []).map((p) => p.name)].join(' · ');
         return `• *${why}* — ${title} — ${where} — <${this.config.url}/#/assets/${i.assetId}|open in spar>`;
       });
-    const head = `*spar: ${lines.length === 1 ? 'a new issue needs' : `${lines.length} new issues need`} attention*`;
+    const back = [...issues.values()].some((i) => i.back.size > 0);
+    const head = `*spar: ${lines.length === 1 ? `${back ? 'an' : 'a new'} issue needs` : `${lines.length} ${back ? '' : 'new '}issues need`} attention*`;
     const shown = lines.slice(0, MAX_LINES);
     if (lines.length > MAX_LINES) shown.push(`…and ${lines.length - MAX_LINES} more in <${this.config.url}|spar>`);
-    return [head, ...shown].join('\n');
+    return { text: [head, ...shown].join('\n'), told };
   }
 
   /** A one-off message (a maintenance reboot), if a webhook is set. Failures are logged, not retried. */

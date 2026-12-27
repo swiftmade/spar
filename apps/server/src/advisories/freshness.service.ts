@@ -1,9 +1,9 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { eq, max } from 'drizzle-orm';
 import { AlertsService } from '../alerts/alerts.service.js';
 import { CONFIG, type Config } from '../config.js';
 import { DB, type Db } from '../db/db.module.js';
-import { settings } from '../db/schema.js';
+import { packages, settings } from '../db/schema.js';
 import { FindingsStore } from '../scans/findings-store.js';
 import { IntelService } from '../scans/intel.service.js';
 import { SerialQueue } from '../serial-queue.js';
@@ -58,7 +58,9 @@ export class FreshnessService implements OnApplicationBootstrap, OnApplicationSh
     let failed = 0;
     for (const assetId of this.osv.assetsWithInventory()) {
       try {
+        const matched = this.newestPackage(assetId);
         const results = await this.osv.rematch(assetId);
+        if (this.newestPackage(assetId) !== matched) continue; // a scan replaced the packages meanwhile, and matched its own
         if (results) await this.alerts.afterApply(assetId, this.store.apply(assetId, results, new Date(), null, { rematch: true }), { deliver: false });
       } catch (e) {
         failed++;
@@ -69,5 +71,10 @@ export class FreshnessService implements OnApplicationBootstrap, OnApplicationSh
     const value = String(startedAt);
     this.db.insert(settings).values({ key: LAST_RUN, value }).onConflictDoUpdate({ target: settings.key, set: { value } }).run();
     if (failed) this.log.warn(`Daily matching: ${failed} assets could not be matched; their findings were left as they were.`);
+  }
+
+  /** Tells one inventory of an asset from the next: a scan replaces all its rows, and their ids are never reused. */
+  private newestPackage(assetId: number): number | null {
+    return this.db.select({ id: max(packages.id) }).from(packages).where(eq(packages.assetId, assetId)).get()?.id ?? null;
   }
 }

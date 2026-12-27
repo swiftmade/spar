@@ -532,9 +532,10 @@ export const assetSources = sqliteTable(
 export const ALERT_REASONS = ['critical', 'exploited'] as const;
 
 /**
- * Each finding alerts at most once per reason (a critical finding; a finding exploited in the wild), so a new
- * critical CVE in a package that already has an issue is still news. Baseline rows are recorded unsent and
- * never go out. Messages group findings by issue.
+ * Each finding alerts once per reason (a critical finding; a finding exploited in the wild), so a new critical
+ * CVE in a package that already has an issue is still news. Baseline rows are recorded unsent and never go
+ * out. When a scan reopens a finding, its rows become unsent again (see FindingsStore.apply). Messages group
+ * findings by issue.
  */
 export const alerts = sqliteTable(
   'alerts',
@@ -544,10 +545,13 @@ export const alerts = sqliteTable(
       .references(() => assets.id, { onDelete: 'cascade' }),
     fingerprint: text('fingerprint').notNull(),
     reason: text('reason', { enum: ALERT_REASONS }).notNull(),
+    /** From when it may be sent: in the future for a finding that came back soon after its last alert. */
     createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
     /** Null: a baseline record (never sent), or not delivered yet. */
     sentAt: integer('sent_at', { mode: 'timestamp' }),
     baseline: integer('baseline', { mode: 'boolean' }).notNull().default(false),
+    /** When a scan last reopened the finding, if that is what this alert is about. In ms: it also tells one return from the next. */
+    returnedAt: integer('returned_at', { mode: 'timestamp_ms' }),
   },
   (t) => [primaryKey({ columns: [t.assetId, t.fingerprint, t.reason] })],
 );

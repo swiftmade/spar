@@ -86,7 +86,7 @@ function GitHub() {
   );
 }
 
-/** Where spar posts news: new critical issues, and issues CISA lists as exploited. Never baselines or repeats. */
+/** Where spar posts news: new critical issues, and issues CISA lists as exploited, again when one comes back after a fix. Never baselines. */
 function Alerts() {
   const settings = useSettings();
   const [url, setUrl] = useState('');
@@ -102,7 +102,7 @@ function Alerts() {
   return (
     <Section
       title="Alerts"
-      hint="A message when something new needs attention: a new critical issue, or one exploited in the wild. Not what a first scan finds, not ignored issues, each once."
+      hint="A message when something new needs attention: a new critical issue, or one exploited in the wild. Not what a first scan finds, not ignored issues. An issue alerts again if it comes back after a fix, at most once a day."
       action={
         status?.configured && (
           <span className="row-actions">

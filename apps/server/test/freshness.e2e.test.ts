@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
 import Database from 'better-sqlite3';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FreshnessService } from '../src/advisories/freshness.service.js';
 import { OsvService } from '../src/advisories/osv.service.js';
 import { AlertsService } from '../src/alerts/alerts.service.js';
@@ -13,7 +13,7 @@ import { createApp } from '../src/bootstrap.js';
 import { loadConfig } from '../src/config.js';
 import { FindingsStore } from '../src/scans/findings-store.js';
 import { IntelService } from '../src/scans/intel.service.js';
-import type { ScanResults } from '../src/scans/results.js';
+import type { NormalizedFinding, ScanResults } from '../src/scans/results.js';
 import { FakeGitHub } from './fake-github.js';
 
 const advisory = (id: string, pkg: [string, string], extra: object = {}) => ({
@@ -213,5 +213,226 @@ describe('advisories and alerts', () => {
     expect((await open()).some((i) => i.title.startsWith('lodash'))).toBe(false);
     expect(await overview()).toMatchObject({ urgent: { count: 0 }, week: { fixed: 1 } });
     expect((await agent.get('/api/projects')).body.unassigned.exploited).toBe(false);
+  });
+
+  it('drops the daily match of packages that a scan replaced while OSV was asked', async () => {
+    const upgraded = scan();
+    upgraded.findings = [];
+    upgraded.inventory = upgraded.inventory!.map((p) => (p.name === 'lodash' ? { ...p, version: '9.9.9' } : p));
+    await ingest(scan());
+    gh.alerts = [];
+    const rematch = osv.rematch.bind(osv);
+    const spy = vi.spyOn(osv, 'rematch').mockImplementationOnce(async (id) => {
+      const results = await rematch(id);
+      await ingest(upgraded);
+      return results;
+    });
+    await freshness.run();
+    spy.mockRestore();
+    expect((await open()).some((i) => i.title.startsWith('lodash'))).toBe(false);
+    expect(gh.alerts).toEqual([]);
+  });
+
+  describe('a finding that comes back', () => {
+    let id = 0;
+    let clock = 0;
+    const later = (hours: number) => db.prepare('update alerts set created_at = created_at - @s, sent_at = sent_at - @s where asset_id = @id').run({ s: hours * 3600, id });
+    const refuse = () => gh.failures.push({ match: /^POST \/hooks\/alerts$/, status: 500, message: 'down', times: 1 });
+    const flaw = (name: string): NormalizedFinding => ({ fingerprint: `flaw:${name}`, issueKey: `single:flaw:${name}`, kind: 'code', tool: 'opengrep', ruleId: 'acme-rule', title: name, severity: 'critical', file: 'src/app.ts', line: 1, vulnerabilityId: null, details: {} });
+    // Scans from an hour ago, a second apart: spar catching up on runs that all finished before it alerts on any.
+    const apply = (...found: NormalizedFinding[]) => store.apply(id, { completed: ['opengrep', 'trivy'], failed: [], findings: found }, new Date(Date.now() - 3600_000 + ++clock * 1000), null);
+    const look = (...found: NormalizedFinding[]) => alerts.afterApply(id, apply(...found));
+    const decide = (action: string, name: string, extra = {}) => agent.post('/api/issues').send({ action, issues: [{ assetId: id, key: `single:flaw:${name}` }], ...extra }).expect(200, { changed: 1 });
+
+    beforeEach(async () => {
+      id = Number(db.prepare("insert into assets (type, name) values ('repository', 'acme/back')").run().lastInsertRowid);
+      await look();
+      gh.alerts = [];
+    });
+
+    it('alerts again, once each time it returns', async () => {
+      await look(flaw('eval'));
+      expect(gh.alerts).toEqual([expect.stringMatching(/a new issue needs attention\*\n• \*critical\* — /)]);
+      for (const sent of [2, 3]) {
+        later(25);
+        await look();
+        expect(gh.alerts).toHaveLength(sent - 1);
+        await look(flaw('eval'));
+        await look(flaw('eval'));
+        await alerts.evaluate();
+        expect(gh.alerts).toHaveLength(sent);
+        expect(gh.alerts.at(-1)).toMatch(/spar: an issue needs attention\*\n• \*critical, came back\* — /);
+      }
+    });
+
+    it('alerts when it was there at the first scan', async () => {
+      db.prepare('delete from asset_sources where asset_id = ?').run(id);
+      await look(flaw('eval'));
+      expect(gh.alerts).toEqual([]);
+      await look();
+      await look(flaw('eval'));
+      expect(gh.alerts).toHaveLength(1);
+    });
+
+    it('alerts when it came back before the first scan was looked at', async () => {
+      db.prepare('delete from asset_sources where asset_id = ?').run(id);
+      const first = apply(flaw('eval'));
+      apply();
+      apply(flaw('eval'));
+      await alerts.afterApply(id, first);
+      expect(gh.alerts).toHaveLength(1);
+    });
+
+    it('alerts when it is exploited in the wild', async () => {
+      const cve: NormalizedFinding = { ...flaw('cve'), kind: 'dependency', tool: 'trivy', severity: 'high', vulnerabilityId: 'CVE-2021-23337', details: { ecosystem: 'npm', package: 'lodash', installedVersion: '4.17.20' } };
+      await look(cve);
+      later(25);
+      await look();
+      await look(cve);
+      await look(cve);
+      expect(gh.alerts).toHaveLength(2);
+      expect(gh.alerts[1]).toContain('*exploited in the wild, came back*');
+    });
+
+    it('does not say it came back when the news is that it is now exploited', async () => {
+      const cve: NormalizedFinding = { ...flaw('cve'), kind: 'dependency', tool: 'trivy', vulnerabilityId: 'CVE-2026-3333', details: { ecosystem: 'npm', package: 'lodash', installedVersion: '4.17.20' } };
+      await look(cve);
+      later(25);
+      await look();
+      await look(cve);
+      expect(gh.alerts.at(-1)).toContain('*critical, came back*');
+      db.prepare("insert into vulnerability_intel (id, known_exploited, updated_at) values ('CVE-2026-3333', 1, 0) on conflict (id) do update set known_exploited = 1").run();
+      await alerts.evaluate();
+      expect(gh.alerts).toHaveLength(3);
+      expect(gh.alerts[2]).toMatch(/a new issue needs attention\*\n• \*exploited in the wild\* — /);
+    });
+
+    it('holds a return within a day of the last alert until the day is over, however often it flaps', async () => {
+      await look(flaw('eval'));
+      for (let i = 0; i < 3; i++) {
+        later(5);
+        await look();
+        await look(flaw('eval'));
+      }
+      later(8); // 23 hours after the alert
+      await look(flaw('eval'));
+      expect(gh.alerts).toHaveLength(1);
+      later(2);
+      await alerts.evaluate();
+      await alerts.evaluate();
+      expect(gh.alerts).toHaveLength(2);
+      expect(gh.alerts[1]).toContain('*critical, came back*');
+    });
+
+    it('still sends a held alert when only the daily run is there to, up to 25 hours apart', async () => {
+      await look(flaw('eval'));
+      await look();
+      await look(flaw('eval'));
+      later(24 + 25);
+      await alerts.evaluate();
+      expect(gh.alerts).toHaveLength(2);
+    });
+
+    it('says nothing when it was fixed again before the day was over, and does not count that as an alert', async () => {
+      await look(flaw('eval'));
+      await look();
+      await look(flaw('eval'));
+      await look();
+      later(25);
+      await look(flaw('other')); // delivers, with the held alert due
+      expect(gh.alerts).toHaveLength(2);
+      expect(gh.alerts[1]).not.toContain('eval');
+      await look(flaw('eval'), flaw('other'));
+      expect(gh.alerts).toHaveLength(3);
+      expect(gh.alerts[2]).toContain('eval');
+    });
+
+    it('does not call a held alert critical when it came back as less', async () => {
+      await look(flaw('eval'));
+      await look();
+      await look({ ...flaw('eval'), severity: 'high' });
+      later(25);
+      await alerts.evaluate();
+      expect(gh.alerts).toHaveLength(1);
+    });
+
+    it('holds a return that happens while its alert is being sent', async () => {
+      const post = alerts.post.bind(alerts);
+      const spy = vi.spyOn(alerts, 'post').mockImplementationOnce(async (url, text) => {
+        apply();
+        apply(flaw('eval'));
+        await post(url, text);
+      });
+      await look(flaw('eval'));
+      spy.mockRestore();
+      await look(flaw('eval'));
+      expect(gh.alerts).toHaveLength(1);
+      later(25);
+      await look(flaw('eval'));
+      expect(gh.alerts).toHaveLength(2);
+      expect(gh.alerts[1]).toContain('came back');
+    });
+
+    it('alerts when a scan contradicts a person who marked it fixed, but not when a person reopens it', async () => {
+      await look(flaw('eval'));
+      await decide('fixed', 'eval');
+      await decide('reopen', 'eval');
+      await look(flaw('eval'));
+      expect(gh.alerts).toHaveLength(1);
+      later(25);
+      await decide('fixed', 'eval');
+      clock += 7200; // a scan from after the mark
+      await look(flaw('eval'));
+      expect(gh.alerts.at(-1)).toMatch(/an issue needs attention\*\n• \*critical, marked fixed, but still there\* — /);
+      await decide('ignore', 'eval', { reason: 'Not reachable' });
+      await decide('reopen', 'eval');
+      await look(flaw('eval'));
+      expect(gh.alerts).toHaveLength(2);
+    });
+
+    it('stays quiet while an ignore rule covers it, and when an ignore expires', async () => {
+      await look(flaw('one'), flaw('two'));
+      await look(flaw('two'));
+      await decide('ignore', 'two', { reason: 'Not reachable', scope: 'file' });
+      await look(flaw('one'), flaw('two'));
+      const statuses = () => db.prepare('select status from findings where asset_id = ?').pluck().all(id);
+      expect(statuses()).toEqual(['ignored', 'ignored']);
+      db.prepare('update ignore_rules set until = 1 where asset_id = ?').run(id);
+      db.prepare('update findings set ignored_until = 1 where asset_id = ?').run(id);
+      await alerts.evaluate();
+      expect(statuses()).toEqual(['open', 'open']);
+      expect(gh.alerts).toHaveLength(1);
+    });
+
+    it('alerts on the daily run when spar stopped before it could', async () => {
+      await look(flaw('eval'));
+      later(25);
+      apply();
+      apply(flaw('eval'));
+      await alerts.evaluate();
+      expect(gh.alerts).toHaveLength(2);
+      expect(gh.alerts[1]).toContain('came back');
+    });
+
+    it('retries for a day, as one alert, and then drops it', async () => {
+      await look(flaw('eval'));
+      later(25);
+      await look();
+      refuse();
+      await look(flaw('eval'));
+      expect(gh.alerts).toHaveLength(1);
+      await look(); // fixed and back again before the first return was delivered
+      await look(flaw('eval'));
+      await look(flaw('eval'));
+      expect(gh.alerts).toHaveLength(2);
+
+      later(25);
+      await look();
+      refuse();
+      await look(flaw('eval'));
+      later(37);
+      await look(flaw('eval'));
+      expect(gh.alerts).toHaveLength(2);
+    });
   });
 });

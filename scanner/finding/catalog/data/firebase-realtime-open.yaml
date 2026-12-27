@@ -20,8 +20,6 @@ states:
       unauthenticated request. Root rules are `{".read": true}` or
       equivalent.
 
-      BodyPreview: `{{.BodyPreview}}`
-
       Attacker now has the entire DB structure (every collection,
       every document, every field — usually including users with
       emails/names/legacy hashes). `read` and `write` rules are

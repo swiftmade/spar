@@ -31,7 +31,6 @@ var magentoVersion = scancore.PathProbe{
 		if m := reMagentoVersion.FindStringSubmatch(string(hits[0].Body)); len(m) > 1 {
 			ev["Version"] = m[1]
 		}
-		ev["BodyPreview"] = previewBody(hits[0].Body, 120)
 	},
 }
 

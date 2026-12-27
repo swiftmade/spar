@@ -48,9 +48,6 @@ var drupalInstallPHP = scancore.PathProbe{
 			strings.Contains(s, "<title>Choose language") ||
 			(strings.Contains(s, "install_profile") && strings.Contains(s, "Drupal"))
 	},
-	Extract: func(hits []scancore.ProbeHit, ev finding.Evidence) {
-		ev["BodyPreview"] = previewBody(hits[0].Body, 240)
-	},
 }
 
 // drupalUpdatePHP probes /update.php and /core/update.php. If the update

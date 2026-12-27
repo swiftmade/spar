@@ -13,6 +13,7 @@ import (
 
 	"github.com/swiftmade/spar/scanner/finding"
 	"github.com/swiftmade/spar/scanner/internal/leakpatterns"
+	"github.com/swiftmade/spar/scanner/internal/mask"
 	"github.com/swiftmade/spar/scanner/internal/scancore"
 )
 
@@ -317,7 +318,8 @@ func contextAround(body []byte, needle string, n int) string {
 	if end > len(body) {
 		end = len(body)
 	}
-	out := strings.ReplaceAll(string(body[start:end]), needle, redact(needle))
+	// What is around it can be the rest of a private key, or another secret.
+	out := mask.Nearby(string(body[start:idx])) + redact(needle) + mask.Nearby(string(body[idx+len(needle):end]))
 	// Collapse whitespace so multi-line minified context stays readable in
 	// the report.
 	out = strings.Join(strings.Fields(out), " ")

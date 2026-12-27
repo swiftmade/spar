@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/swiftmade/spar/scanner/finding"
+	"github.com/swiftmade/spar/scanner/internal/mask"
 	"github.com/swiftmade/spar/scanner/internal/scancore"
 )
 
@@ -41,7 +42,7 @@ var (
 		RejectContentTypes: []string{"html", "xml", "json"},
 		Matcher:            func(b []byte, _ string) bool { return looksLikeGitConfig(b) },
 		Extract: func(hits []scancore.ProbeHit, ev finding.Evidence) {
-			ev["BodyPreview"] = previewBody(hits[0].Body, 240)
+			ev["BodyPreview"] = mask.GitConfig(hits[0].Body, 240)
 		},
 	}
 	checkEnvFile = scancore.PathProbe{
@@ -51,7 +52,7 @@ var (
 		RejectContentTypes: []string{"html", "xml", "json"},
 		Matcher:            func(b []byte, _ string) bool { return looksLikeEnvFile(b) },
 		Extract: func(hits []scancore.ProbeHit, ev finding.Evidence) {
-			ev["BodyPreview"] = previewBody(hits[0].Body, 240)
+			ev["BodyPreview"] = mask.Env(hits[0].Body, 240)
 		},
 	}
 )

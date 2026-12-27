@@ -13,8 +13,6 @@ states:
     why: |
       `{{.URL}}` returned the Drupal install wizard.
 
-      BodyPreview: `{{.BodyPreview}}`
-
       The installer can be coerced into reconnecting the site to an
       attacker-controlled database (instant admin takeover). Read
       access alone discloses install state, version, profile, and

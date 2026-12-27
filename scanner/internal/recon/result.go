@@ -114,7 +114,7 @@ type ResponseInfo struct {
 	LatencyMS   int64
 	BytesRead   int
 	Headers     map[string]string // header name → first value
-	SetCookies  []string
+	SetCookies  []string `json:"-"` // with their values, for checks only
 	Error       string
 	Truncated   bool
 	ContentType string

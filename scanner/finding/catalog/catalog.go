@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/swiftmade/spar/scanner/finding"
+	"github.com/swiftmade/spar/scanner/internal/mask"
 	"gopkg.in/yaml.v3"
 )
 
@@ -210,6 +211,7 @@ func (c *Catalog) Render(id string, state finding.State, evidence finding.Eviden
 		return finding.Finding{}, fmt.Errorf("render %s/%s ai_prompt: %w", id, stateKey, err)
 	}
 	fix, aiPrompt = normalizeRemediation(fix, aiPrompt, evidence)
+	why, aiPrompt = explainMasked(why), explainMasked(aiPrompt)
 
 	severity := strings.TrimSpace(sb.Severity)
 	if severity == "" {
@@ -244,6 +246,17 @@ func (c *Catalog) Render(id string, state finding.State, evidence finding.Eviden
 		Evidence:   evidence,
 		DetectedAt: time.Now().UTC(),
 	}, nil
+}
+
+// MaskedNote ends every text in which a value was masked. Without it, people
+// take it that the site hides the value, and do not replace it.
+const MaskedNote = "spar put " + mask.Masked + " in place of values it hides here. The site itself shows them in full."
+
+func explainMasked(text string) string {
+	if !strings.Contains(text, mask.Masked) {
+		return text
+	}
+	return strings.TrimRight(text, "\n") + "\n\n" + MaskedNote
 }
 
 func renderTpl(t *template.Template, fallback string, ev finding.Evidence) (string, error) {

@@ -20,8 +20,6 @@ states:
       adapter; environment (if it says `development` you have a much
       bigger problem — web-console exposure, verbose errors); loaded
       middleware via `/rails/info/routes`.
-
-      BodyPreview: `{{.BodyPreview}}`
     fix: |
       1. Confirm `RAILS_ENV=production` in the running environment —
          in production mode these routes aren't mounted. If they're

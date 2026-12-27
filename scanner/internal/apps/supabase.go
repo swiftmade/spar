@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/swiftmade/spar/scanner/finding"
+	"github.com/swiftmade/spar/scanner/internal/mask"
 	"github.com/swiftmade/spar/scanner/internal/scancore"
 )
 
@@ -59,7 +60,7 @@ func (c supabaseOpenSchema) Run(ctx context.Context, sc *scancore.ScanContext) (
 			if !ok {
 				continue
 			}
-			hits = append(hits, hit{ProjectURL: base, Tables: tables, ProbeURL: probeURL})
+			hits = append(hits, hit{ProjectURL: base, Tables: tables, ProbeURL: mask.Text(probeURL)})
 			break // one anon key per URL is enough
 		}
 	}

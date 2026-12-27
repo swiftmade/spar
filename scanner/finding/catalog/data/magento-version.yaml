@@ -10,7 +10,7 @@ states:
     title: "Magento version is publicly disclosed at /magento_version"
     subtitle: "{{.URL}} returns 'Magento/{{.Version}}'."
     why: |
-      `{{.URL}}` returned `Magento/{{.Version}}` ({{.BodyPreview}}).
+      `{{.URL}}` returned `Magento/{{.Version}}`.
 
       The endpoint is intentional (Magento ships it for monitoring
       tooling), but precise version disclosure is recon gift. Magento

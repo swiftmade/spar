@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/swiftmade/spar/scanner/internal/httpclient"
+	"github.com/swiftmade/spar/scanner/internal/mask"
 )
 
 // FixedPaths is the polite, fixed list of paths recon fetches from the target.
@@ -91,6 +92,9 @@ func responseInfo(r *httpclient.Response) *ResponseInfo {
 				continue
 			}
 			hdrs[k] = vs[0]
+			if k == "Set-Cookie" {
+				hdrs[k] = mask.Cookie(vs[0])
+			}
 		}
 		info.Headers = hdrs
 		info.SetCookies = r.Header.Values("Set-Cookie")

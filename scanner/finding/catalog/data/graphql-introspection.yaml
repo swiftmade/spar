@@ -19,8 +19,6 @@ states:
       `{{.URL}}` returned a full schema with **{{.TypeCount}}**
       types.
 
-      BodyPreview: `{{.BodyPreview}}`
-
       Gives attackers: every type and field (including admin-only
       ones hoped-to-be-hidden by obscurity); every mutation
       signature with arguments and return types; argument validation

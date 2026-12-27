@@ -16,7 +16,7 @@ states:
     why: |
       Recognizable actuator responses on:
 
-      {{range .Hits}}      - `{{.URL}}` → {{.BodyPreview}}
+      {{range .Hits}}      - `{{.URL}}`
       {{end}}
 
       What each leaks:

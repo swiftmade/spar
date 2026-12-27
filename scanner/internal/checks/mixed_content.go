@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/swiftmade/spar/scanner/finding"
+	"github.com/swiftmade/spar/scanner/internal/mask"
 	"github.com/swiftmade/spar/scanner/internal/scancore"
 )
 
@@ -97,7 +98,7 @@ func (c mixedContent) Run(ctx context.Context, sc *scancore.ScanContext) (scanco
 				}
 				seen[key] = true
 				tag := extractTagName(m[0])
-				*into = append(*into, hit{Kind: kind, Tag: tag, URL: u, Page: page})
+				*into = append(*into, hit{Kind: kind, Tag: tag, URL: mask.Text(u), Page: page})
 			}
 		}
 	}

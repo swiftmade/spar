@@ -67,7 +67,7 @@ type ProbeHit struct {
 	Status      int
 	SizeBytes   int
 	ContentType string
-	Body        []byte
+	Body        []byte `json:"-"` // never part of a finding
 }
 
 // ID returns the catalog / check ID.

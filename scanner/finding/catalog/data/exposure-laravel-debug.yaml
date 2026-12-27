@@ -18,8 +18,6 @@ states:
       Fetching a non-existent route returned Laravel's debug error
       page. `APP_DEBUG=true` is set on production.
 
-      BodyPreview: `{{.BodyPreview}}`
-
       Leaks on every uncaught exception: the complete `$_ENV` (your
       whole `.env` rendered to HTML — `DB_PASSWORD`, `APP_KEY`, OAuth
       secrets, S3 keys, every third-party token); stack traces with

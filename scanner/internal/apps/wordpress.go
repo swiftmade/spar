@@ -122,7 +122,6 @@ func (c wpXMLRPC) Run(ctx context.Context, sc *scancore.ScanContext) (scancore.C
 	bodyHint := strings.Contains(strings.ToLower(string(resp.Body)), "xml-rpc")
 	if (resp.Status == 200 || resp.Status == 405) && bodyHint {
 		status = finding.StateWarn
-		ev["BodyPreview"] = previewBody(resp.Body, 200)
 	}
 
 	f, err := sc.Catalog.Render(c.ID(), status, ev)
@@ -177,7 +176,6 @@ var wpDebugLog = scancore.PathProbe{
 		return looksLikePHPLog(body)
 	},
 	Extract: func(hits []scancore.ProbeHit, ev finding.Evidence) {
-		ev["BodyPreview"] = previewBody(hits[0].Body, 400)
 		ev["LineCount"] = bytes.Count(hits[0].Body, []byte("\n"))
 	},
 }
@@ -223,7 +221,7 @@ var wpConfigBackup = scancore.PathProbe{
 	Matcher: func(body []byte, _ string) bool {
 		return looksLikeWPConfig(body)
 	},
-	Extract: probeHitsWithBodyPreview(240),
+	Extract: configHits,
 }
 
 // looksLikeWPConfig matches the distinctive bits of a wp-config.php file. We

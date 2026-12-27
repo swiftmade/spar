@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/swiftmade/spar/scanner/finding"
+	"github.com/swiftmade/spar/scanner/internal/mask"
 	"github.com/swiftmade/spar/scanner/internal/scancore"
 )
 
@@ -56,7 +57,7 @@ func (c cookieSecurity) Run(_ context.Context, sc *scancore.ScanContext) (scanco
 		MissingSecure  bool
 		MissingHTTPOnly bool
 		SameSite       string // empty if missing
-		Raw            string // truncated raw Set-Cookie line for evidence
+		Raw            string // truncated Set-Cookie line for evidence, its value masked
 	}
 	var problems []cookieIssue
 	totalSession := 0
@@ -106,7 +107,7 @@ func (c cookieSecurity) Run(_ context.Context, sc *scancore.ScanContext) (scanco
 			MissingSecure:   missingSecure,
 			MissingHTTPOnly: missingHTTPOnly,
 			SameSite:        sameSite,
-			Raw:             truncate(raw, 200),
+			Raw:             truncate(mask.Cookie(raw), 200),
 		})
 	}
 

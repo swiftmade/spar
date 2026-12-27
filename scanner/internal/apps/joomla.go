@@ -71,25 +71,5 @@ var joomlaConfigBackup = scancore.PathProbe{
 		}
 		return hits >= 3
 	},
-	Extract: func(hits []scancore.ProbeHit, ev finding.Evidence) {
-		// Template renders {{range .Hits}} with Path/URL/Status/BodyPreview.
-		// Build that shape from ProbeHits so the existing catalog template
-		// keeps working without changes.
-		type rendered struct {
-			Path        string
-			URL         string
-			Status      int
-			BodyPreview string
-		}
-		out := make([]rendered, 0, len(hits))
-		for _, h := range hits {
-			out = append(out, rendered{
-				Path:        h.Path,
-				URL:         h.URL,
-				Status:      h.Status,
-				BodyPreview: previewBody(h.Body, 240),
-			})
-		}
-		ev["Hits"] = out
-	},
+	Extract: configHits,
 }

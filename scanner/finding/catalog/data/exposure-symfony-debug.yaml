@@ -17,8 +17,6 @@ states:
       `APP_ENV=dev` (or `APP_DEBUG=1`) is set on a publicly reachable
       Symfony app.
 
-      BodyPreview: `{{.BodyPreview}}`
-
       Leaks: per-request stack trace with absolute paths, failing
       SQL with parameter values, template chain. Via
       `/_profiler/` — every recent request profile, including

@@ -18,8 +18,6 @@ states:
       the URLconf-listing 404). `DEBUG=True` is set on the running
       app.
 
-      BodyPreview: `{{.BodyPreview}}`
-
       Leaks on every unhandled exception / 404 in DEBUG mode: the
       full URLconf (every URL pattern including admin/internal); the
       full request (headers, body, cookies — including session

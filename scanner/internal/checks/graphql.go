@@ -42,7 +42,6 @@ func (c graphqlIntrospection) Run(ctx context.Context, sc *scancore.ScanContext)
 		Status       int
 		Introspected bool // true = schema returned; false = endpoint exists but introspection blocked
 		TypeCount    int
-		BodyPreview  string
 	}
 	var verdicts []endpointVerdict
 
@@ -70,9 +69,8 @@ func (c graphqlIntrospection) Run(ctx context.Context, sc *scancore.ScanContext)
 			continue
 		}
 		ev := endpointVerdict{
-			URL:         probe,
-			Status:      resp.Status,
-			BodyPreview: previewBody(resp.Body, 200),
+			URL:    probe,
+			Status: resp.Status,
 		}
 		switch verdict {
 		case graphqlIntrospectionOpen:
@@ -110,7 +108,6 @@ func (c graphqlIntrospection) Run(ctx context.Context, sc *scancore.ScanContext)
 			if v.Introspected {
 				ev["URL"] = v.URL
 				ev["TypeCount"] = v.TypeCount
-				ev["BodyPreview"] = v.BodyPreview
 				break
 			}
 		}

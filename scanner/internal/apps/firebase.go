@@ -40,9 +40,8 @@ func (c firebaseRealtimeOpen) Run(ctx context.Context, sc *scancore.ScanContext)
 	}
 
 	type hit struct {
-		URL         string
-		BodyPreview string
-		BytesRead   int
+		URL       string
+		BytesRead int
 	}
 	hc := &http.Client{Timeout: 8 * time.Second}
 	var hits []hit
@@ -66,9 +65,8 @@ func (c firebaseRealtimeOpen) Run(ctx context.Context, sc *scancore.ScanContext)
 			continue
 		}
 		hits = append(hits, hit{
-			URL:         probe,
-			BodyPreview: previewBody(body, 240),
-			BytesRead:   len(body),
+			URL:       probe,
+			BytesRead: len(body),
 		})
 	}
 

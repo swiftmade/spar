@@ -34,7 +34,7 @@ var vercelConfigExposed = scancore.PathProbe{
 			strings.Contains(s, `"headers"`) ||
 			strings.Contains(s, `"routes"`)
 	},
-	Extract: probeHitsWithBodyPreview(200),
+	Extract: configHits,
 }
 
 var netlifyConfigExposed = scancore.PathProbe{
@@ -67,7 +67,7 @@ var netlifyConfigExposed = scancore.PathProbe{
 		}
 		return false
 	},
-	Extract: probeHitsWithBodyPreview(200),
+	Extract: configHits,
 }
 
 var renderConfigExposed = scancore.PathProbe{
@@ -82,7 +82,7 @@ var renderConfigExposed = scancore.PathProbe{
 			strings.Contains(s, "envVarGroups:") ||
 			(strings.Contains(s, "type:") && (strings.Contains(s, "web") || strings.Contains(s, "worker")))
 	},
-	Extract: probeHitsWithBodyPreview(200),
+	Extract: configHits,
 }
 
 var railwayConfigExposed = scancore.PathProbe{
@@ -103,5 +103,5 @@ var railwayConfigExposed = scancore.PathProbe{
 			strings.HasPrefix(trimmed, "[deploy]") ||
 			strings.Contains(s, "[build.nixpacks]")
 	},
-	Extract: probeHitsWithBodyPreview(200),
+	Extract: configHits,
 }

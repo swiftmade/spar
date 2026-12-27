@@ -18,8 +18,6 @@ states:
     why: |
       `{{.URL}}` returned `wp-content/debug.log`.
 
-      Preview: `{{.BodyPreview}}`
-
       Leaks: absolute file paths (targets LFI/RFI attempts); SQL
       with inlined parameter values (from `WP_DEBUG` console dumps);
       stack traces revealing plugin list (CVE shopping list);

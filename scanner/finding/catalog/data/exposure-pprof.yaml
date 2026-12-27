@@ -23,8 +23,6 @@ states:
       profiles (concurrency patterns); CPU profile
       (`/debug/pprof/profile?seconds=30`) as a 30-second DoS amplifier
       (request repeatedly to pin CPU).
-
-      BodyPreview: `{{.BodyPreview}}`
     fix: |
       1. Remove the `_ "net/http/pprof"` (or
          `import "net/http/pprof"`) import from the public listener

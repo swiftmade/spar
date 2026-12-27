@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/swiftmade/spar/scanner/finding"
+	"github.com/swiftmade/spar/scanner/internal/mask"
 	"github.com/swiftmade/spar/scanner/internal/recon"
 	"github.com/swiftmade/spar/scanner/internal/scancore"
 )
@@ -90,7 +91,7 @@ func (c httpsAvailable) Run(_ context.Context, sc *scancore.ScanContext) (scanco
 	failureMode := "no-https"
 	if httpsResponded && !httpsEndedOnHTTPS {
 		failureMode = "downgrade-to-http"
-		ev["HTTPSFinalURL"] = httpsResp.FinalURL
+		ev["HTTPSFinalURL"] = mask.Text(httpsResp.FinalURL)
 		ev["HTTPSStatus"] = httpsResp.Status
 	}
 	if httpsResp != nil && httpsResp.Error != "" {

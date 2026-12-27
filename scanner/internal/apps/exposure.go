@@ -51,9 +51,6 @@ var pprofExposed = scancore.PathProbe{
 			(strings.Contains(s, "allocs") && strings.Contains(s, "goroutine") &&
 				strings.Contains(s, "heap") && strings.Contains(s, "profile?seconds="))
 	},
-	Extract: func(hits []scancore.ProbeHit, ev finding.Evidence) {
-		ev["BodyPreview"] = previewBody(hits[0].Body, 240)
-	},
 }
 
 // ---- Spring actuator -----------------------------------------------------
@@ -90,7 +87,6 @@ var actuatorExposed = scancore.PathProbe{
 		hasLoggers := strings.Contains(s, `"loggers"`) && strings.Contains(s, `"effectiveLevel"`)
 		return hasLinks || hasEnv || hasInfo || hasConfigProps || hasMappings || hasLoggers
 	},
-	Extract: probeHitsWithBodyPreview(240),
 }
 
 // ---- Rails /rails/info ----------------------------------------------------
@@ -107,9 +103,6 @@ var railsInfoExposed = scancore.PathProbe{
 		return strings.Contains(s, "Ruby version") ||
 			strings.Contains(s, "Environment") ||
 			strings.Contains(s, "Database adapter")
-	},
-	Extract: func(hits []scancore.ProbeHit, ev finding.Evidence) {
-		ev["BodyPreview"] = previewBody(hits[0].Body, 240)
 	},
 }
 
@@ -136,7 +129,6 @@ var checkLaravelDebug = scancore.PathProbe{
 	},
 	Extract: func(hits []scancore.ProbeHit, ev finding.Evidence) {
 		s := bodyHead(hits[0].Body)
-		ev["BodyPreview"] = previewBody(hits[0].Body, 240)
 		if strings.Contains(s, "ignition.js") || strings.Contains(s, "spatie/ignition") {
 			ev["Framework"] = "Laravel (Ignition)"
 			if m := reIgnitionLaravelVersion.FindStringSubmatch(s); len(m) > 1 {
@@ -166,7 +158,6 @@ var checkDjangoDebug = scancore.PathProbe{
 			strings.Contains(s, "<title>NoReverseMatch at")
 	},
 	Extract: func(hits []scancore.ProbeHit, ev finding.Evidence) {
-		ev["BodyPreview"] = previewBody(hits[0].Body, 240)
 		ev["Framework"] = "Django"
 	},
 }
@@ -183,7 +174,6 @@ var checkSymfonyDebug = scancore.PathProbe{
 			(strings.Contains(s, "/_profiler/") || strings.Contains(s, "symfony.com"))
 	},
 	Extract: func(hits []scancore.ProbeHit, ev finding.Evidence) {
-		ev["BodyPreview"] = previewBody(hits[0].Body, 240)
 		ev["Framework"] = "Symfony"
 	},
 }

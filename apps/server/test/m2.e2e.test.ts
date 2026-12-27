@@ -631,6 +631,25 @@ describe('M2: scans in CI, collected by spar', () => {
       const comments = gh.comments.filter((c) => c.issue === 21);
       expect(comments).toEqual([]); // nothing new, nothing fixed: no comment
     });
+
+    it('says so on the repository and in the PR comment when OSV could not be asked, and still uses what trivy found', async () => {
+      const reports = withPackages();
+      reports.trivy.Results[0].Vulnerabilities.push({ VulnerabilityID: 'CVE-2099-0002', PkgName: 'minimist', InstalledVersion: '1.2.0', FixedVersion: '1.2.9', Severity: 'LOW', Title: 'minimist issue' });
+      gh.failures = [{ match: /^POST \/osv\/querybatch$/, status: 503, message: 'down', times: 2 }];
+      addRun('api', { event: 'pull_request', head_branch: 'deps', pull_requests: [{ number: 22 }], artifact: artifact(reports) });
+      addRun('api', { artifact: artifact(reports) });
+      await scans.collect(201);
+      const [comment] = gh.comments.filter((c) => c.issue === 22);
+      expect(comment.body).toContain('CVE-2099-0002');
+      expect(comment.body).toContain('osv did not complete in this run');
+      const { findings, lastRun } = await findingsOf(201);
+      expect(lastRun.note).toBe('Did not complete: osv. Their earlier findings were kept open.');
+      expect(findings.map((f: { ruleId: string }) => f.ruleId).sort()).toEqual(['CVE-2020-7598', 'CVE-2021-23337', 'CVE-2099-0002']);
+
+      addRun('api', { artifact: artifact(withPackages()) });
+      await scans.collect(201);
+      expect((await findingsOf(201)).lastRun.note).toBeNull();
+    });
   });
 
   describe('projects and assets', () => {

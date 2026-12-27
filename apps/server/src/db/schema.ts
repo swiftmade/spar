@@ -68,6 +68,8 @@ export const assets = sqliteTable('assets', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   type: text('type', { enum: ASSET_TYPES }).notNull(),
   name: text('name').notNull(),
+  /** When matching its packages against OSV first failed, if it has not worked since. */
+  packagesUncheckedSince: integer('packages_unchecked_since', { mode: 'timestamp' }),
   createdAt: createdAt(),
 });
 

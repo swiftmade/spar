@@ -29,6 +29,9 @@ export interface FakeRun {
   run_attempt?: number;
 }
 
+type OsvQuery = { package: { ecosystem: string; name: string }; version: string; page_token?: string };
+type OsvResult = { vulns?: Array<{ id: string; modified: string }>; next_page_token?: string | null };
+
 interface FakePr {
   number: number;
   repo: string;
@@ -70,6 +73,11 @@ export class FakeGitHub {
   /** OSV: advisories by id, and which ids affect `ecosystem|name|version`. */
   osvVulns: Record<string, { id: string; modified: string; [k: string]: unknown }> = {};
   osvAffects: Record<string, string[]> = {};
+  /** Advisories per querybatch response, over all its queries. Like OSV, a query it did not get to has a token and no `vulns`. */
+  osvPageSize = Infinity;
+  /** The queries of each querybatch request, and a way to break its answer. */
+  osvBatches: OsvQuery[][] = [];
+  osvTamper: (results: OsvResult[]) => OsvResult[] = (results) => results;
   /** Anthropic's Messages API: what it was asked, with which key, and how it answers. */
   claudeCalls: Array<{ key: string; body: any }> = [];
   claude: (body: any) => [number, unknown] = () => [500, {}];
@@ -78,8 +86,8 @@ export class FakeGitHub {
   licenseLookups: string[] = [];
   /** Messages posted to /hooks/alerts (a Slack-style incoming webhook). */
   alerts: string[] = [];
-  /** Injected failures: the next `times` requests matching `match` (against "METHOD /path") get this response. */
-  failures: Array<{ match: RegExp; status: number; message: string; times: number }> = [];
+  /** Injected failures: the next `times` requests matching `match` (against "METHOD /path") get this response, once `after` of them went through. */
+  failures: Array<{ match: RegExp; status: number; message: string; times: number; after?: number }> = [];
   private tokens = new Map<string, number>();
   private server?: Server;
   url = '';
@@ -149,7 +157,8 @@ export class FakeGitHub {
     const method = req.method!;
     this.calls.push(`${method} ${path}`);
     const failure = this.failures.find((f) => f.times > 0 && f.match.test(`${method} ${path}`));
-    if (failure) {
+    if (failure?.after) failure.after--;
+    else if (failure) {
       failure.times--;
       return [failure.status, { message: failure.message }];
     }
@@ -180,13 +189,21 @@ export class FakeGitHub {
       return [status, answer];
     }
     if (method === 'POST' && path === '/osv/querybatch') {
-      const queries = (body as { queries: Array<{ package: { ecosystem: string; name: string }; version: string }> }).queries;
-      return [200, {
-        results: queries.map((q) => {
-          const ids = this.osvAffects[`${q.package.ecosystem}|${q.package.name}|${q.version}`] ?? [];
-          return ids.length ? { vulns: ids.map((id) => ({ id, modified: this.osvVulns[id].modified })) } : {};
-        }),
-      }];
+      const queries = (body as { queries: OsvQuery[] }).queries;
+      this.osvBatches.push(queries);
+      let room = this.osvPageSize;
+      const results = queries.map((q): OsvResult => {
+        const ids = this.osvAffects[`${q.package.ecosystem}|${q.package.name}|${q.version}`] ?? [];
+        const from = Number(q.page_token ?? 0);
+        const page = ids.slice(from, from + room);
+        room -= page.length;
+        const next = from + page.length;
+        return {
+          ...(page.length ? { vulns: page.map((id) => ({ id, modified: this.osvVulns[id].modified })) } : {}),
+          ...(next < ids.length ? { next_page_token: String(next) } : {}),
+        };
+      });
+      return [200, { results: this.osvTamper(results) }];
     }
     if ((m = path.match(/^\/osv\/vulns\/(.+)$/))) return this.osvVulns[decodeURIComponent(m[1])] ? [200, this.osvVulns[decodeURIComponent(m[1])]] : notFound;
     if (method === 'POST' && path === '/hooks/alerts') {

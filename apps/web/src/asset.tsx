@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { api, type AssetPage as Page, type HostFacts, type MaintenanceWindow } from './api';
 import { ago, healthOfSummary } from './health';
-import { AssetIssues } from './issues';
+import { AssetIssues, date } from './issues';
 import { PackagesTab } from './packages';
 import { PageHeader } from './pages';
 import { AssetIcon, ASSET_LABEL, Copy, Fact, Menu, Section, Status, Tabs } from './primitives';
@@ -78,6 +78,9 @@ export function AssetPage({ assetId, tab }: { assetId: number; tab: Tab | null }
         }
       />
       {scan.error && <p className="notice bad">{scan.error.message}</p>}
+      {page.packagesUncheckedSince && (
+        <p className="notice">spar could not check the packages here against new advisories since {date(page.packagesUncheckedSince)}. Earlier findings were kept, and it tries again every day.</p>
+      )}
       <Tabs<Tab>
         value={current}
         onChange={go}

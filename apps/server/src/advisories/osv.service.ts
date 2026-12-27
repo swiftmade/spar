@@ -11,10 +11,14 @@ import { osvEcosystem, osvVersion } from './ecosystems.js';
 
 export const OSV_TOOL = 'osv';
 const BATCH = 1000; // OSV's limit per querybatch request
+const MAX_ROUNDS = 50; // requests for one batch: far more than real packages need
+const MAX_STALLED = 3; // of those, in a row without getting any further
 const FETCH_CONCURRENCY = 8;
+const TIMEOUT_MS = 30_000;
+const BATCH_TIMEOUT_MS = 40_000; // OSV matches a batch for up to 35 s, then answers with what it has (its query_affected.go, see query())
 
 const batchSchema = z.object({
-  results: z.array(z.object({ vulns: z.array(z.object({ id: z.string(), modified: z.string() })).optional() })),
+  results: z.array(z.object({ vulns: z.array(z.object({ id: z.string(), modified: z.string() })).optional(), next_page_token: z.string().nullish() })),
 });
 const vulnSchema = z.object({
   id: z.string(),
@@ -50,7 +54,6 @@ const vulnSchema = z.object({
 @Injectable()
 export class OsvService {
   private readonly log = new Logger(OsvService.name);
-  lastError: string | null = null;
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -63,8 +66,8 @@ export class OsvService {
 
   /**
    * Replaces trivy's dependency findings with OSV's for every package OSV covers, when the results carry an
-   * inventory. If OSV cannot be reached, the results stay as trivy made them: nothing is lost, and the next
-   * daily match catches up.
+   * inventory. If OSV cannot be reached, or its answer is incomplete or makes no sense, the results stay as trivy
+   * made them and name OSV as failed: nothing is lost, and the next daily match catches up.
    */
   async resolve(results: ScanResults): Promise<ScanResults> {
     if (!this.enabled || !results.inventory) return results;
@@ -73,18 +76,26 @@ export class OsvService {
       matched = await this.findingsFor(results.inventory);
     } catch (e) {
       this.fail(e);
-      return results;
+      return { ...results, failed: [...results.failed, OSV_TOOL] };
     }
     const covered = (f: NormalizedFinding) => f.kind === 'dependency' && f.tool === 'trivy' && osvEcosystem(f.details.ecosystem as string | null) !== null;
     return { ...results, findings: [...results.findings.filter((f) => !covered(f)), ...matched], completed: [...results.completed, OSV_TOOL] };
   }
 
-  /** Matches the stored inventory of one asset again: how new advisories reach repositories between scans. */
+  /**
+   * Matches the stored inventory of one asset again: how new advisories reach repositories between scans. When that
+   * fails, the results only name OSV as failed: applying them closes nothing and notes the failure on the asset.
+   */
   async rematch(assetId: number): Promise<ScanResults | null> {
     if (!this.enabled) return null;
     const inventory = this.db.select().from(packages).where(eq(packages.assetId, assetId)).all();
     if (inventory.length === 0) return null;
-    return { completed: [OSV_TOOL], failed: [], findings: await this.findingsFor(inventory) };
+    try {
+      return { completed: [OSV_TOOL], failed: [], findings: await this.findingsFor(inventory) };
+    } catch (e) {
+      this.fail(e);
+      return { completed: [], failed: [OSV_TOOL], findings: [] };
+    }
   }
 
   /** Assets with an inventory, for the daily match. */
@@ -104,9 +115,8 @@ export class OsvService {
     return texts[0] ?? null;
   }
 
-  fail(e: unknown) {
-    this.lastError = (e as Error).message;
-    this.log.warn(`Matching packages against OSV failed: ${this.lastError}`);
+  private fail(e: unknown) {
+    this.log.warn(`Matching packages against OSV failed: ${(e as Error).message}`);
   }
 
   async findingsFor(inventory: InventoryPackage[]): Promise<NormalizedFinding[]> {
@@ -129,19 +139,43 @@ export class OsvService {
         out.set(f.fingerprint, f);
       }
     }
-    this.lastError = null;
     return [...out.values()];
   }
 
+  /**
+   * The advisories of each query, in the order of the queries. OSV pages its answer when one query, or all of a
+   * request together, match too many; each unfinished query then has its own token. Throws rather than return part
+   * of an answer: an advisory missing here is taken for fixed.
+   *
+   * A query OSV did not get to before its time ran out gets its own token back. Its documentation does not say so;
+   * its server's source does (google/osv.dev, go/internal/api/query_affected.go, read in December 2026).
+   */
   private async query(queries: Array<{ ecosystem: string; name: string; version: string }>): Promise<Array<Array<{ id: string; modified: string }>>> {
-    const out: Array<Array<{ id: string; modified: string }>> = [];
+    const found = queries.map(() => new Map<string, string>());
     for (let i = 0; i < queries.length; i += BATCH) {
-      const body = { queries: queries.slice(i, i + BATCH).map((q) => ({ package: { ecosystem: q.ecosystem, name: q.name }, version: q.version })) };
-      const res = batchSchema.parse(await this.post('/querybatch', body));
-      // OSV pages a query only past 1000 advisories for one package version; spar reads the first page.
-      out.push(...res.results.map((r) => r.vulns ?? []));
+      let pending: Array<{ index: number; token?: string }> = queries.slice(i, i + BATCH).map((_, n) => ({ index: i + n }));
+      let stalled = 0;
+      for (let round = 1; pending.length; round++) {
+        if (round > MAX_ROUNDS) throw new Error(`OSV did not finish its answer in ${MAX_ROUNDS} requests`);
+        const body = {
+          queries: pending.map(({ index, token }) => {
+            const { ecosystem, name, version } = queries[index];
+            return { package: { ecosystem, name }, version, page_token: token };
+          }),
+        };
+        const { results } = batchSchema.parse(await this.post('/querybatch', body));
+        if (results.length !== pending.length) throw new Error(`OSV sent ${results.length} results for ${pending.length} packages`);
+        const next = pending.flatMap(({ index }, n) => {
+          for (const v of results[n].vulns ?? []) found[index].set(v.id, v.modified);
+          const token = results[n].next_page_token;
+          return token ? [{ index, token }] : [];
+        });
+        stalled = next.length === pending.length && next.every((q, n) => q.token === pending[n].token) ? stalled + 1 : 0;
+        if (stalled === MAX_STALLED) throw new Error('OSV keeps sending the same page');
+        pending = next;
+      }
     }
-    return out;
+    return found.map((vulns) => [...vulns].map(([id, modified]) => ({ id, modified })));
   }
 
   /** Advisory details, from the cache unless OSV modified them since. */
@@ -153,7 +187,13 @@ export class OsvService {
     }
     const stale = ids.filter((id) => cached.get(id)?.modified !== wanted.get(id));
     for (let i = 0; i < stale.length; i += FETCH_CONCURRENCY) {
-      const fetched = await Promise.all(stale.slice(i, i + FETCH_CONCURRENCY).map((id) => this.get(`/vulns/${encodeURIComponent(id)}`).then((v) => vulnSchema.parse(v))));
+      const fetched = await Promise.all(
+        stale.slice(i, i + FETCH_CONCURRENCY).map(async (id) => {
+          const v = vulnSchema.parse(await this.get(`/vulns/${encodeURIComponent(id)}`));
+          if (v.id !== id) throw new Error(`OSV sent ${v.id} for ${id}`);
+          return v;
+        }),
+      );
       for (const v of fetched) {
         const row = { id: v.id, modified: v.modified, data: summarize(v) };
         this.db.insert(advisories).values(row).onConflictDoUpdate({ target: advisories.id, set: row }).run();
@@ -164,15 +204,15 @@ export class OsvService {
   }
 
   private async post(path: string, body: unknown): Promise<unknown> {
-    return this.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return this.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, BATCH_TIMEOUT_MS);
   }
 
   private async get(path: string): Promise<unknown> {
     return this.request(path, {});
   }
 
-  private async request(path: string, init: RequestInit): Promise<unknown> {
-    const res = await fetch(`${this.config.vulnerabilityIntel!.osvUrl}${path}`, { ...init, signal: AbortSignal.timeout(30_000) });
+  private async request(path: string, init: RequestInit, timeoutMs = TIMEOUT_MS): Promise<unknown> {
+    const res = await fetch(`${this.config.vulnerabilityIntel!.osvUrl}${path}`, { ...init, signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) throw new Error(`OSV answered ${res.status} for ${path.split('?')[0]}`);
     return res.json();
   }

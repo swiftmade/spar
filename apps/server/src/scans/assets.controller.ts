@@ -111,6 +111,7 @@ export class AssetsController {
       scanning: this.domains.isChecking(id) || this.scans.isScanning(id),
       pullRequests,
       intelError: this.intel.lastError,
+      packagesUncheckedSince: asset.packagesUncheckedSince,
       ...this.issues.page({ asset: id }, statusQuery.parse(status)),
     };
   }

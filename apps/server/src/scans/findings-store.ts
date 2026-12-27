@@ -1,7 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { OSV_TOOL } from '../advisories/osv.service.js';
 import { DB, type Db } from '../db/db.module.js';
-import { assetSources, findings, packages } from '../db/schema.js';
+import { assets, assetSources, findings, packages } from '../db/schema.js';
 import { ignoredBy, ruleFinder } from './ignore-rules.js';
 import type { ScanResults } from './results.js';
 
@@ -19,7 +20,7 @@ export class FindingsStore {
    * reports are marked fixed. Ignored findings stay ignored, except that "not affected" is
    * a claim about one version: when the package's version changes, the finding opens again. What an
    * ignore rule covers is ignored from the start. A package inventory, if the results carry one,
-   * replaces the asset's.
+   * replaces the asset's. Whether OSV could be asked is kept on the asset, for its page to say.
    *
    * "Marked fixed" is a claim this look settles: gone confirms it, still there reopens the finding. Only a look
    * from after the claim can: not an older scan arriving late, nor `rematch`, the same packages held against newer advisories.
@@ -129,6 +130,8 @@ export class FindingsStore {
           tx.insert(packages).values(results.inventory.slice(i, i + 500).map((p) => ({ assetId, ...p }))).run();
         }
       }
+      if (completed.has(OSV_TOOL)) tx.update(assets).set({ packagesUncheckedSince: null }).where(eq(assets.id, assetId)).run();
+      else if (results.failed.includes(OSV_TOOL)) tx.update(assets).set({ packagesUncheckedSince: new Date() }).where(and(eq(assets.id, assetId), isNull(assets.packagesUncheckedSince))).run();
       return { newCves: [...newCves], baseline };
     });
   }

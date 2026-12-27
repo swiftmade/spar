@@ -121,7 +121,7 @@ const keeping = (issues: Issue[], keep: boolean) => ({
   undo: () => api.decide(targets(issues), { action: 'keep', keep: !keep }),
 });
 
-const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+export const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
 export type Focus = 'urgent' | 'new' | null;
 

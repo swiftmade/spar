@@ -226,6 +226,8 @@ export interface AssetPage {
   scanning: boolean;
   pullRequests: Array<{ number: number; url: string; newCount: number; fixedCount: number; updatedAt: string }>;
   intelError: string | null;
+  /** Its packages could not be matched against new advisories since then; null while that works. */
+  packagesUncheckedSince: string | null;
   issues: Issue[];
   autoIgnored: AutoIgnored;
   standing: Standing;

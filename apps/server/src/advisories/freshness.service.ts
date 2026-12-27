@@ -59,10 +59,10 @@ export class FreshnessService implements OnApplicationBootstrap, OnApplicationSh
     for (const assetId of this.osv.assetsWithInventory()) {
       try {
         const results = await this.osv.rematch(assetId);
+        if (results?.failed.length) failed++;
         if (results) await this.alerts.afterApply(assetId, this.store.apply(assetId, results, new Date(), null, { rematch: true }), { deliver: false });
       } catch (e) {
-        failed++;
-        this.osv.fail(e);
+        this.log.warn(`Daily matching of asset ${assetId} failed: ${(e as Error).message}`);
       }
     }
     await this.alerts.evaluate(); // findings CISA newly lists as exploited on any asset; then one message for the run
